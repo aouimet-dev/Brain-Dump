@@ -1,0 +1,34 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: agenda-backend
+  datasource:
+    url: jdbc:sqlite:${AGENDA_DB_PATH:${user.home}/.agenda-copilot/agenda.db}
+    driver-class-name: org.sqlite.JDBC
+  jpa:
+    database-platform: org.hibernate.community.dialect.SQLiteDialect
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+  ai:
+    ollama:
+      base-url: http://localhost:11434
+      chat:
+        options:
+          model: gpt-oss:latest
+          temperature: 0.0
+
+agenda:
+  sandbox:
+    url: jdbc:sqlite:${AGENDA_SANDBOX_DB_PATH:${user.home}/.agenda-copilot/agenda-sandbox.db}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
