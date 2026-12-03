@@ -1,5 +1,6 @@
 <script setup>
 import { ref, watch, computed } from 'vue'
+import { api, dayLabel, effortLabel } from '../api.js'
 import { X, Loader2 } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -23,24 +24,13 @@ const stateLabel = {
   DONE: 'Terminé'
 }
 
-const effortLabels = {
-  QUICK_WIN: 'Rapide · ~15 min',
-  DEEP_WORK: 'Travail de fond'
-}
-
-const tags = computed(() => {
-  if (!props.topic?.contextData) return []
-  try {
-    const parsed = JSON.parse(props.topic.contextData)
-    return Array.isArray(parsed) ? parsed : []
-  } catch (e) {
-    return []
-  }
-})
+const priorityLabel = { HIGH: 'Priorité haute', LOW: 'Priorité basse' }
 
 const subtitle = computed(() => [
   stateLabel[props.topic?.state] || stateLabel.ACTIONABLE,
-  effortLabels[props.topic?.estimatedEffort]
+  priorityLabel[props.topic?.priority],
+  props.topic?.dueOn ? `Échéance : ${dayLabel(props.topic.dueOn)}` : '',
+  effortLabel[props.topic?.effort]
 ].filter(Boolean).join(' · '))
 
 const formatDateTime = (value) => {
@@ -60,10 +50,7 @@ const fetchSignals = async (id) => {
   }
   try {
     loadingSignals.value = true
-    const res = await fetch(`/api/topics/${id}/signals`)
-    if (res.ok) {
-      signals.value = await res.json()
-    }
+    signals.value = await api.get(`/api/topics/${id}/notes`)
   } catch (e) {
     console.error('Erreur de chargement des signaux:', e)
   } finally {
@@ -114,11 +101,16 @@ watch(() => props.topic?.id, () => { confirmingDelete.value = false })
           </p>
 
           <section>
+            <h3 class="text-[13px] font-semibold uppercase tracking-wide text-faint">Prochaine étape</h3>
+            <p class="mt-2 text-[17px] font-semibold leading-snug text-ink">{{ topic.nextStep || 'À définir : dis-le-moi dans la conversation.' }}</p>
+          </section>
+
+          <section>
             <h3 class="text-[13px] font-semibold uppercase tracking-wide text-faint">Où j'en suis</h3>
             <p class="mt-2 whitespace-pre-line text-[16px] leading-relaxed text-ink">
-              {{ topic.currentSummary || "Aucune synthèse pour l'instant." }}
+              {{ topic.summary || "Aucune synthèse pour l'instant." }}
             </p>
-            <p v-if="tags.length" class="mt-3 text-sm text-muted">{{ tags.join(' · ') }}</p>
+            <p v-if="topic.aliases?.length" class="mt-3 text-sm text-muted">Aussi appelé : {{ topic.aliases.join(', ') }}</p>
           </section>
 
           <section>
@@ -135,7 +127,7 @@ watch(() => props.topic?.id, () => { confirmingDelete.value = false })
             <ul v-else class="mt-2 divide-y divide-line">
               <li v-for="s in signals" :key="s.id" class="py-3">
                 <p class="text-sm text-faint">{{ formatDateTime(s.createdAt) }}</p>
-                <p class="mt-0.5 text-[15px] leading-relaxed text-ink">{{ s.rawContent }}</p>
+                <p class="mt-0.5 text-[15px] leading-relaxed text-ink">{{ s.content }}</p>
               </li>
             </ul>
           </section>

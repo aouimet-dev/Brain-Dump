@@ -1,0 +1,7 @@
+# Profil activé par le lanceur natif (jpackage) : ouvre la fenêtre et journalise dans un fichier.
+agenda:
+  desktop: true
+
+logging:
+  file:
+    name: ${user.home}/.agenda-copilot/app.log

@@ -1,10 +1,9 @@
 package com.agenda.config;
 
-import com.agenda.model.AppMode;
 import org.springframework.stereotype.Component;
 
 /**
- * Détient le mode courant (en mémoire, PRODUCTION au démarrage). Lu par {@link RoutingDataSource}
+ * Mode courant, en mémoire (PRODUCTION au démarrage). Lu par {@link RoutingDataSource}
  * à chaque obtention de connexion : un changement s'applique à la transaction suivante.
  */
 @Component

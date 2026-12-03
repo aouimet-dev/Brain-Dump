@@ -1,192 +1,140 @@
 # ARCHITECTURE.md — Agenda Copilot
 
-> Document de référence pour tout agent/développeur qui reprend le projet dans une nouvelle conversation.
-> Il décrit l'état **réel** du code. À mettre à jour dans le même commit que tout changement d'architecture.
+> Référence pour tout agent/développeur qui reprend le projet. Décrit l'état **réel** du code.
+> À mettre à jour dans le même commit que tout changement d'architecture.
 
 ## 1. Vue d'ensemble
 
-Agenda Copilot est un « Chief of Staff » local : l'utilisateur saisit des notes en langage naturel, un LLM local
-(Ollama) réévalue l'ensemble des sujets, met à jour leur synthèse/état et propose la **Prochaine Meilleure Action**.
-Tout tourne en local (aucun service cloud) et est livré sous forme d'une application macOS (`Agenda Copilot.app`)
-qui embarque le backend Spring Boot et le frontend Vue compilé.
+Agent administratif local : l'utilisateur converse en langage naturel ; un LLM local (Ollama) **interprète**,
+le code **valide contre la base** de quel projet il s'agit, applique les changements et un moteur déterministe
+décide de la prochaine tâche. Livré en application de bureau Windows/macOS via `jpackage`.
 
-## 2. Stack technique
+## 2. Stack (volontairement minimale)
 
 | Couche | Technologie |
 |---|---|
-| Backend | Java 21, Spring Boot 3.3.5 (web, data-jpa, validation), Lombok |
-| Persistance | SQLite (`org.xerial:sqlite-jdbc` 3.46.1.3) + `hibernate-community-dialects` 6.5.3 (`SQLiteDialect`), `ddl-auto: update` |
-| LLM | Ollama local, appelé en REST (`/api/generate`, `format: json`) via `OllamaClient` (`RestClient`) |
-| Frontend | Vue 3 (Composition API, `<script setup>`), Vite 6, Tailwind CSS 3, `lucide-vue-next` |
-| App macOS | Lanceur Swift/WebKit (`scripts/main.swift`) qui démarre `app.jar` (java -jar) et affiche `http://localhost:8080` |
-| Tests | JUnit 5, Spring Boot Test (`@SpringBootTest`, MockMvc), Mockito (`@MockBean OllamaClient`), AssertJ |
+| Backend | Java 25, Spring Boot 4.2 (webmvc, data-jpa, validation). Pas de Lombok, pas de Spring AI |
+| Persistance | SQLite (`sqlite-jdbc`) + `hibernate-community-dialects`, `ddl-auto: update` |
+| LLM | Ollama `/api/chat` avec sortie JSON **contrainte par schéma** (`format`), via `RestClient` (`OllamaClient`, ~100 lignes) |
+| Frontend | Vue 3 (`<script setup>`), Vite 6, Tailwind 3, `lucide-vue-next` |
+| Bureau | `jpackage` (runtime embarqué) + `DesktopLauncher` (fenêtre Edge/Chrome `--app`) |
+| Tests | JUnit 5, AssertJ, Mockito (`@MockitoBean OllamaClient`), MockMvc |
 
-Langue : UI, prompts, logs et messages utilisateur sont en **français**. Garder cette convention.
+Langue : UI, prompts, messages et logs en **français**. Code idiomatique Java 25 : records, interfaces scellées,
+`switch` à motifs (dont `case null`, motifs d'enregistrement), variables anonymes `_`, `List.getFirst/reversed`,
+`Stream.mapMulti`, `Math.clamp`.
 
-## 3. Structure des répertoires
+**Pourquoi pas Spring AI ?** Un seul appel LLM ; le client maison fait ~100 lignes. Spring AI ajoute un gros arbre
+de dépendances et il faudrait quand même écrire le choix du modèle selon la machine, la lecture tolérante et le mode hors-ligne.
 
-```
-Agenda/
-├── ARCHITECTURE.md / README.md / agenda-copilot-plan.md
-├── start.sh                    # Dev : backend (mvn spring-boot:run) + Vite (5173)
-├── build-macos-app.sh          # Build complet → "Agenda Copilot.app" (+ copie dans ~/Applications)
-├── scripts/                    # main.swift (lanceur), generate_icon.swift, etc.
-├── backend/
-│   ├── pom.xml
-│   └── src/
-│       ├── main/java/com/agenda/
-│       │   ├── AgendaApplication.java
-│       │   ├── client/OllamaClient.java            # Appel HTTP Ollama (résolution du modèle via /api/tags)
-│       │   ├── config/
-│       │   │   ├── AppModeHolder.java              # Mode courant en mémoire (PRODUCTION par défaut)
-│       │   │   ├── DataSourceConfig.java           # DataSource @Primary de routage (2 bases SQLite)
-│       │   │   ├── RoutingDataSource.java          # AbstractRoutingDataSource lisant AppModeHolder
-│       │   │   ├── CorsConfig.java
-│       │   │   └── OllamaProperties.java           # prefix agenda.ollama.*
-│       │   ├── controller/
-│       │   │   ├── AgendaController.java           # /api/dashboard, /api/signals, /api/topics/**
-│       │   │   └── SettingsController.java         # /api/settings/**
-│       │   ├── dto/                                # DTO (Lombok @Data/@Builder)
-│       │   ├── model/                              # Entités JPA + enums (AppMode, TopicState, EffortEstimate)
-│       │   ├── repository/                         # Spring Data JPA
-│       │   └── service/
-│       │       ├── DecisionEngineService.java      # Pipeline signal → LLM → mise à jour des sujets
-│       │       ├── AgendaDashboardService.java     # Lecture du dashboard + actions sur les sujets
-│       │       └── SettingsService.java            # Mode, reset sandbox, données de démo
-│       ├── main/resources/application.yml
-│       ├── main/resources/static/                  # Sortie du build Vite (générée, ne pas éditer)
-│       └── test/                                   # Tests + resources/application.properties (bases de test)
-└── frontend/
-    ├── vite.config.js           # outDir = ../backend/src/main/resources/static ; proxy /api → :8080
-    └── src/
-        ├── App.vue              # État global, en-tête sobre (menu ⋯ : thème, mode test), appels API
-        └── components/          # AdvisoryHero, BrainDumpInput, ActionableList, WaitingList,
-                                 # ProjectDirectory, ProjectDetailDrawer
-```
-
-## 4. Modèle de données (SQLite)
-
-- `TopicItem` (`topic_items`) : `title`, `currentSummary`, `state` (`ACTIONABLE | WAITING_ON_OTHER | SNOOZED | DONE`),
-  `waitingOn`, `wakeUpAt`, `estimatedEffort` (`QUICK_WIN | DEEP_WORK | UNKNOWN`), `contextData` (JSON libre), `createdAt`, `updatedAt`.
-- `SignalLog` (`signal_logs`) : historique immuable des notes brutes (`topicId`, `rawContent`, `createdAt`).
-- `AdvisoryState` (`advisory_states`) : dernière recommandation globale (`recommendationText`, `suggestedTopicId`, `reasoning`, `computedAt`).
-
-Pas de clés étrangères : `SignalLog.topicId` / `AdvisoryState.suggestedTopicId` sont de simples `Long`.
-
-## 5. Modes PRODUCTION / TEST_SANDBOX (isolation des bases)
-
-| Mode | Fichier SQLite | Rôle |
-|---|---|---|
-| `PRODUCTION` (défaut à chaque démarrage) | `~/.agenda-copilot/agenda.db` (override : `AGENDA_DB_PATH`) | Données réelles de l'utilisateur |
-| `TEST_SANDBOX` | `~/.agenda-copilot/agenda-sandbox.db` (override : `AGENDA_SANDBOX_DB_PATH`) | Données de démo jetables |
-
-Fonctionnement :
-
-1. `DataSourceConfig` expose **un seul** bean `DataSource` (`@Primary`, `RoutingDataSource`) qui encapsule deux pools Hikari
-   (un par fichier). Les pools ne sont pas des beans : le reste de l'application ne voit que le DataSource de routage.
-2. `RoutingDataSource.determineCurrentLookupKey()` lit `AppModeHolder.get()` à **chaque obtention de connexion** ;
-   un changement de mode s'applique donc à la **transaction suivante**. Tout le code (repositories, services) est inchangé et
-   agnostique du mode.
-3. Le mode est **en mémoire uniquement** : un redémarrage ramène toujours en `PRODUCTION` (choix de sécurité).
-4. Le schéma de la base réelle est géré par Hibernate au démarrage (`ddl-auto: update`). Celui de la sandbox est créé à la
-   première bascule par `SettingsService.ensureSandboxSchema()` (`SchemaManager.exportMappedObjects`) si la table `topic_items` est absente.
-5. À la première bascule en sandbox (base vide), les données de démo (`DEMO-ALPHA`, `DEMO-BETA`, `DEMO-GAMMA`, `DEMO-DELTA`, `DEMO-EPSILON`) sont insérées automatiquement.
-
-API (`SettingsController`, préfixe `/api/settings`) :
-
-| Méthode | Route | Effet |
-|---|---|---|
-| GET | `/mode` | `{ "mode": "PRODUCTION" \| "TEST_SANDBOX" }` |
-| PUT | `/mode` | Body `{ "mode": ... }` — bascule (crée le schéma/seed sandbox si besoin) |
-| POST | `/sandbox/reset` | Vide la sandbox (204). **409 si mode ≠ TEST_SANDBOX** |
-| POST | `/sandbox/seed` | Vide puis réinsère les données de démo (204). **409 si mode ≠ TEST_SANDBOX** |
-
-Garde-fou : `resetSandbox()` / `seedDemoData()` appellent `requireSandbox()` ; elles ne peuvent **jamais** supprimer des données réelles.
-
-Frontend (`App.vue`) : « Mode test (démo) » dans le menu ⋯ ; en sandbox, un bandeau « Mode test » avec « Réinitialiser la démo »
-(enchaîne `reset` puis `seed`) et « Quitter » s'affiche sous l'en-tête. Au changement de mode, les overlays sont fermés et le dashboard rechargé.
-Ne pas utiliser `confirm()`/`alert()` : le `WKWebView` du lanceur n'implémente pas `WKUIDelegate` (`confirm()` retourne toujours `false`).
-
-## 6. Flux de données
+## 3. Packages (`backend/src/main/java/com/agenda`)
 
 ```
-BrainDumpInput ──POST /api/signals {content}──► AgendaController.postSignal
-   └► DecisionEngineService.processSignal  (@Transactional)
-        1. persiste SignalLog (texte brut)
-        2. charge les sujets non DONE (contexte)
-        3. extractProjectBlocks() : regex "PROJET - …" / "PROJET : …" (en-têtes en MAJUSCULES)
-        4. buildUserPrompt() (sujets actifs + sujets détectés + message)
-        5. OllamaClient.generate(SYSTEM_PROMPT, userPrompt) → JSON → SignalAnalysisResult
-           (échec/JSON invalide ⇒ buildFallbackResult, mode déterministe hors-ligne)
-        6. normalizeUpdates() : 1 update par sujet, rien hors périmètre, projets manquants complétés de façon déterministe
-        7. updateOrCreateTopic() pour chaque sujet (clé : titre, insensible à la casse)
-        8. sauvegarde un nouvel AdvisoryState
-   ◄── { analysis, dashboard }
-App.vue : GET /api/dashboard ─► AgendaDashboardService.getDashboard() ─► AdvisoryHero / ActionableList / WaitingList / Journal
-Actions : PATCH /api/topics/{id}/done | /snooze | /{id}, DELETE /api/topics/{id}, GET /api/topics/{id}/signals
+AgendaApplication            main : crée ~/.agenda-copilot, instance unique (desktop), démarre Spring
+config/      AppMode, AppModeHolder, RoutingDataSource, DataSourceConfig (2 bases), ClockConfig
+llm/         OllamaClient (chat + schéma, choix du modèle), OllamaProperties (record), LlmUnavailableException
+topic/       Topic (entité, table topic_items), Note (journal, table signal_logs), enums, TopicService (boutons UI)
+planning/    PriorityEngine (pur, score + raisons), DashboardService (next/queue/waiting/done/agenda)
+assistant/   L'agent — voir §5
+settings/    SettingsService/Controller : mode PRODUCTION/TEST_SANDBOX, démo, statut LLM
+web/         AgendaController (/api/dashboard, /api/topics/**)
+desktop/     DesktopLauncher (profil `desktop` uniquement)
 ```
 
-Le tri du dashboard est fait en mémoire (`QUICK_WIN` d'abord pour les actionnables ; `wakeUpAt` croissant pour les sujets en attente).
+## 4. Modèle de données
 
-## 7. Règles d'isolation et de sécurité du LLM (impératives)
+- `Topic` (`topic_items`) : `title`, `aliases` (TEXT, un par ligne : noms appris), `currentSummary`, `nextStep`
+  (**prochaine action concrète**), `state` (`ACTIONABLE | WAITING_ON_OTHER | SNOOZED | DONE`), `waitingOn`, `wakeUpAt`,
+  `dueOn`, `priority` (`HIGH | NORMAL | LOW`), `estimatedEffort` (`QUICK_WIN | DEEP_WORK | UNKNOWN`), dates.
+  Les noms de colonnes historiques sont conservés (bases existantes migrées par `ddl-auto: update`).
+- `Note` (`signal_logs`) : ce que l'utilisateur a dit sur un projet (extrait propre au projet).
+- `ChatMessage` (`chat_messages`) : conversation ; `changes` (JSON des `Change`) et `pending` (JSON d'une `Clarification`).
 
-Le `SYSTEM_PROMPT` de `DecisionEngineService` encode des règles qu'il ne faut **jamais** affaiblir :
+## 5. Pipeline de l'agent (`AssistantService`)
 
-1. **Isolation des projets** : chaque sujet est traité indépendamment, avec uniquement son propre bloc de texte ; aucune fusion,
-   aucune fuite d'information, de date ou de personne d'un sujet vers un autre ; les sujets non mentionnés ne sont pas modifiés ;
-   aucun sujet inventé. Les sujets actifs ne sont que du **contexte**.
-2. **Anti-hallucination** : seulement les faits fournis ; pas de domaine métier inventé ; `null`/`UNKNOWN` si incertain ;
-   ne pas développer les sigles (ABR, KIT, PRP…).
-3. **Sortie JSON stricte** selon le schéma `topicUpdates[] + recommendationText + suggestedTopicTitle + reasoning`.
-4. `temperature = 0.0`, `format: json`.
-5. **Défense en profondeur côté code** (ne pas la supprimer en modifiant le prompt) : `extractProjectBlocks` + `normalizeUpdates`
-   écartent toute mise à jour hors périmètre et réinjectent un résultat déterministe si le modèle omet un projet.
-6. **Isolation par base** : le prompt n'est construit qu'à partir de la base **active** (via le routage de DataSource).
-   Les données sandbox ne sont jamais envoyées avec des données de production, et inversement. Ne jamais lire les deux bases dans une même requête.
-7. Les sujets de démo utilisent des noms génériques `DEMO-*` et des résumés neutres pour ne pas polluer/induire le modèle.
+```
+POST /api/assistant/messages {content}
+ 1. tx lecture : projets ouverts + 10 derniers terminés, priorités, historique, question en suspens
+ 2. Réponse tapée à une question en suspens ? (« big infra », « nouveau ») → tranchée sans LLM
+ 3. Hors transaction : OllamaClient.chat(PromptBuilder…, Interpretation.SCHEMA)
+      prompt = règles + exemple + CONTEXTE (date, calendrier 21 j, PROJETS avec id/alias, projets nommés,
+               PROCHAINE TÂCHE, PRIORITÉS, HORAIRE, conversation récente marquée « déjà traitée »)
+      échec / Ollama absent → OfflineInterpreter (en-têtes « PROJET - … », noms connus)
+ 4. tx écriture, pour chaque action : TopicResolver.resolve(mention, topicId proposé, projets)
+      Existing  → TopicUpdater.apply + Note ; alias appris si la mention était nouvelle
+      Create    → nouveau Topic
+      Ambiguous → Clarification (options : candidats + « Nouveau projet ») stockée dans le message
+ 5. Réponse : texte du LLM (ou question) + changements ; tableau de bord recalculé
+POST /api/assistant/messages/{id}/clarify {option} → applique, apprend l'alias, pose la question suivante s'il y en a
+```
 
-Quand on modifie le prompt : mettre à jour `DecisionEngineServiceTest` (le LLM y est toujours mocké) et conserver les règles 1–3 telles quelles.
+`TopicResolver` (déterministe ; la base fait foi, le LLM ne fait que proposer) :
+1. correspondance lexicale nette (≥ 0,85, sans rival proche ; exact l'emporte) → projet existant ;
+2. id proposé par le LLM et mention compatible (≥ 0,6) ou absente → projet existant ;
+3. candidats plausibles (ou id du LLM contredit par la mention) → **question** ;
+4. aucun nom compris → question parmi les projets récents ;
+5. sinon → **création**.
+`Names.similarity` : accents/casse/ponctuation ignorés, mots vides retirés (« le projet »), inclusion de mots, Levenshtein.
 
-## 8. Configuration
+`TopicUpdater` (pur, testé) : attente sans date → retour dans 3 jours à 9 h ; dates passées ignorées ;
+« attend moi » → à faire ; nouvelle info sur un projet terminé → rouvert ; COMPLETE sur un projet déjà terminé ignoré ;
+valeurs illisibles du modèle ignorées (`Enums.parse`).
 
-`backend/src/main/resources/application.yml` :
-- `spring.datasource.url` → base de production (`AGENDA_DB_PATH`).
-- `agenda.sandbox.url` → base sandbox (`AGENDA_SANDBOX_DB_PATH`).
-- Ollama : la classe `OllamaProperties` lit **`agenda.ollama.*`** (`base-url`, `model` = `gpt-oss:latest`, `temperature`, `timeout-seconds`).
-  Les clés `spring.ai.ollama.*` du YAML ne sont **pas** utilisées par le code (pas de Spring AI). Si le modèle configuré n'est pas
-  installé, `OllamaClient.resolveModel()` choisit le premier modèle installé.
-- Port HTTP : 8080. Le répertoire `~/.agenda-copilot/` doit exister (SQLite ne crée pas les dossiers) ; il contient aussi `app.log` pour l'app macOS.
+## 6. Règles du LLM (ne pas affaiblir)
 
-## 9. Build, exécution et tests
+1. **Isolation** : une action par projet, uniquement avec son propre extrait ; jamais de fuite d'info/personne/date entre projets ; aucun projet non mentionné modifié.
+2. **Anti-hallucination** : seulement les faits fournis ; `null` si incertain ; sigles non développés.
+3. COMPLETE = projet entier fini ; une question ne modifie rien ; la prochaine tâche = n° 1 de PRIORITÉS.
+4. `temperature 0`, sortie contrainte par `Interpretation.SCHEMA`.
+5. **Défense en profondeur côté code** : `TopicResolver`, déduplication par projet, `TopicUpdater` (validation) — ne pas les retirer en modifiant le prompt.
+6. **Isolation par base** : le prompt n'est construit qu'à partir de la base active.
 
-Prérequis : Java 21, Maven 3.8+, Node 18+, Ollama (`ollama serve` + un modèle), Xcode CLT (`swift`, `swiftc`, `sips`, `iconutil`, `codesign`).
+Petits modèles (7B) : les exemples du prompt et la conversation marquée « déjà traitée » sont essentiels
+(sans eux le modèle rejoue l'historique). Tester toute modification du prompt contre un vrai modèle.
+
+## 7. Priorités (`PriorityEngine`, pur)
+
+Score des projets `ACTIONABLE` : priorité (HIGH 30 / NORMAL 15), échéance (retard 50, aujourd'hui 40, demain 30, ≤3 j 20, ≤7 j 10),
+retour d'attente < 48 h (10), QUICK_WIN (8), DEEP_WORK le matin (6), jours sans mise à jour (2/j, max 14).
+Chaque point a sa raison (affichée par « Pourquoi ? »). `DashboardService` réveille les projets dont `wakeUpAt` est passé.
+
+## 8. Modes PRODUCTION / TEST_SANDBOX
+
+`RoutingDataSource` aiguille chaque connexion selon `AppModeHolder` (en mémoire, PRODUCTION au démarrage).
+Sandbox : `~/.agenda-copilot/agenda-sandbox.db`, schéma (re)créé à la bascule si `chat_messages` manque, données `DEMO-*`.
+Reset/seed : **409 hors sandbox** (`requireSandbox()`).
+
+## 9. Bureau et packaging
+
+- `package.ps1` (Windows) / `package.sh` (macOS) : build Vite → `mvnw package` (tests) → `jpackage --type app-image`
+  (+ zip ; `.dmg` sur macOS ; installateur `.exe` avec `-Installer` si WiX). jpackage ne compile pas en croisé :
+  `.github/workflows/package.yml` construit les deux plateformes.
+- Le lanceur passe `-Dspring.profiles.active=desktop` → `application-desktop.yml` (`agenda.desktop=true`, log dans `~/.agenda-copilot/app.log`).
+- `DesktopLauncher` : démarre `ollama serve` s'il ne répond pas ; ouvre Edge/Chrome `--app` avec un profil dédié
+  (`~/.agenda-copilot/window`) ; **fermer la fenêtre arrête l'application** ; instance unique (2ᵉ lancement = rouvre la fenêtre).
+- Icônes : `packaging/icons/` (`.ico`, `.icns`, `.png`).
+
+## 10. Configuration (`application.yml`)
+
+`AGENDA_PORT` (8080), `AGENDA_DB_PATH`, `AGENDA_SANDBOX_DB_PATH`, `OLLAMA_HOST`, `AGENDA_OLLAMA_MODEL`
+(vide = premier installé de `agenda.ollama.preferred` : 14b → 7–8b → 3–4b), `agenda.ollama.timeout` (120 s), `num-ctx` (8192), `keep-alive` (1 h).
+
+## 11. Tests et règles
 
 ```bash
-./start.sh                         # Dev : API http://localhost:8080 + UI http://localhost:5173 (hot reload)
-cd backend && mvn test             # Tous les tests backend (aucun appel Ollama réel)
-cd frontend && npm run build       # Build Vite → backend/src/main/resources/static
-./build-macos-app.sh               # npm build → mvn clean package -DskipTests → icône → "Agenda Copilot.app" (+ ~/Applications)
+cd backend && ./mvnw test
 ```
+- Bases de test : `target/test-agenda*.db` (jamais `~/.agenda-copilot/`). Nettoyer les tables dans `@BeforeEach`.
+- `OllamaClient` simulé (`@MockitoBean`), sauf `ApplicationTest` (vrai client vers un port fermé : vérifie le câblage).
+- Logique métier en classes pures testées sans Spring : `TopicResolverTest`, `TopicUpdaterTest`, `PriorityEngineTest`,
+  `OfflineInterpreterTest`, `OllamaClientTest` ; parcours complet : `AssistantServiceTest`.
+- Les tests qui changent de mode reviennent en PRODUCTION dans `@AfterEach`.
 
-Règles de test :
-- `src/test/resources/application.properties` redirige **les deux** bases vers `target/test-agenda.db` et `target/test-agenda-sandbox.db` :
-  un test ne doit jamais toucher `~/.agenda-copilot/`.
-- `OllamaClient` est toujours remplacé par `@MockBean`.
-- Les bases de test persistent entre exécutions : nettoyer les tables utilisées dans `@BeforeEach` (topics **et** signal logs).
-- Les tests qui changent de mode doivent revenir en `PRODUCTION` dans un `@AfterEach` (le contexte Spring est partagé entre classes de test).
-  Voir `SettingsControllerTest`.
-- Après toute modification du backend ou du frontend, relancer `mvn test` puis `./build-macos-app.sh` pour régénérer l'app.
+## 12. Checklist pour un futur agent
 
-## 10. Checklist pour un futur agent
-
-1. Lire ce fichier, puis `DecisionEngineService` (cœur métier) et `SettingsService` (modes).
-2. Ne jamais écrire dans `~/.agenda-copilot/agenda.db` depuis un test, un seed ou un script.
-3. Toute nouvelle opération destructive de masse doit être protégée par `requireSandbox()`.
-4. Toute nouvelle entité : l'ajouter au modèle ; Hibernate crée le schéma de production au démarrage et celui de la sandbox à la bascule
-   (`exportMappedObjects` ne s'exécute que si `topic_items` n'existe pas : une sandbox déjà créée n'est **pas** migrée — supprimer
-   `agenda-sandbox.db` après un changement de schéma).
-5. Frontend : pas de `confirm()`/`alert()`, utiliser `triggerNotification`. Les couleurs passent par les jetons Tailwind (`bg-surface`, `text-ink`, `text-muted`, `border-line`, `text-accent`…) définis dans `style.css`
-   (deux thèmes : `theme-light` / `theme-dark`). Une seule couleur d'accent, réservée à ce qui demande une action ; pas d'emoji ni de pastilles colorées.
-   La suppression se confirme en deux clics dans `ProjectDetailDrawer`.
-6. Ne pas éditer `backend/src/main/resources/static/` (généré par Vite).
-7. Mettre à jour `README.md` et ce fichier à chaque changement d'architecture.
+1. Lire ce fichier, puis `AssistantService`, `TopicResolver`, `PromptBuilder`.
+2. Ne jamais écrire dans `~/.agenda-copilot/agenda.db` depuis un test ou un script.
+3. Pas de nouvelle dépendance sans nécessité réelle.
+4. Frontend : pas de `confirm()/alert()` ; jetons de couleur Tailwind (`bg-surface`, `text-ink`, `text-muted`, `border-line`, `text-accent`…) définis dans `style.css` ; une seule couleur d'accent.
+5. `backend/src/main/resources/static/` est généré par Vite (ignoré par git).
+6. Mettre à jour README.md et ce fichier à chaque changement d'architecture.

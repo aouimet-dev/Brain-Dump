@@ -46,7 +46,7 @@ const filtered = computed(() => {
   const q = query.value.trim().toLowerCase()
   return props.topics
     .filter(matchesFilter)
-    .filter(t => !q || t.title?.toLowerCase().includes(q) || t.currentSummary?.toLowerCase().includes(q))
+    .filter(t => !q || t.title?.toLowerCase().includes(q) || t.summary?.toLowerCase().includes(q))
     .sort((a, b) => a.title.localeCompare(b.title, 'fr'))
 })
 
@@ -115,7 +115,7 @@ watch(() => props.open, async (isOpen) => {
         >
           <span class="min-w-0 flex-1">
             <span class="block truncate text-[16px] text-ink">{{ t.title }}</span>
-            <span v-if="t.currentSummary" class="block truncate text-sm text-muted">{{ t.currentSummary }}</span>
+            <span v-if="t.summary" class="block truncate text-sm text-muted">{{ t.summary }}</span>
           </span>
           <span class="shrink-0 text-sm text-faint">{{ stateLabel[t.state] || stateLabel.ACTIONABLE }}</span>
         </button>

@@ -1,30 +1,21 @@
 server:
-  port: 8080
+  port: ${AGENDA_PORT:8080}
 
 spring:
   application:
-    name: agenda-backend
+    name: agenda-copilot
   datasource:
     url: jdbc:sqlite:${AGENDA_DB_PATH:${user.home}/.agenda-copilot/agenda.db}
-    driver-class-name: org.sqlite.JDBC
   jpa:
     database-platform: org.hibernate.community.dialect.SQLiteDialect
     hibernate:
       ddl-auto: update
-    show-sql: false
-    properties:
-      hibernate:
-        format_sql: true
-  ai:
-    ollama:
-      base-url: http://localhost:11434
+    open-in-view: false
 
 agenda:
   sandbox:
     url: jdbc:sqlite:${AGENDA_SANDBOX_DB_PATH:${user.home}/.agenda-copilot/agenda-sandbox.db}
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info
+  ollama:
+    base-url: ${OLLAMA_HOST:http://localhost:11434}
+    # Vide = choix automatique parmi les modèles installés (voir OllamaProperties.preferred)
+    model: ${AGENDA_OLLAMA_MODEL:}

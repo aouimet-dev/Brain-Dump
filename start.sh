@@ -44,20 +44,13 @@ trap cleanup SIGINT SIGTERM EXIT
 echo ""
 echo "📦 Starting Spring Boot Backend on http://localhost:8080..."
 cd "$BACKEND_DIR"
-if command -v mvn &> /dev/null; then
-    mvn spring-boot:run &
-elif [ -f "./mvnw" ]; then
-    ./mvnw spring-boot:run &
-else
-    echo "❌ Error: Maven (mvn) or Maven wrapper (mvnw) not found."
-    exit 1
-fi
+./mvnw -q spring-boot:run &
 BACKEND_PID=$!
 
 # Wait for backend port
 echo "⏳ Waiting for Backend to be ready..."
 for i in {1..30}; do
-    if curl -s http://localhost:8080/api/dashboard > /dev/null 2>&1; then
+    if curl -s http://localhost:8080/api/settings/mode > /dev/null 2>&1; then
         echo "✅ Backend is healthy and ready!"
         break
     fi
@@ -76,7 +69,7 @@ echo "=================================================="
 echo "🎉 Agenda Copilot is now running!"
 echo "   - Dashboard UI: http://localhost:5173"
 echo "   - Backend API : http://localhost:8080"
-echo "   - SQLite DB   : $BACKEND_DIR/agenda.db"
+echo "   - SQLite DB   : ~/.agenda-copilot/agenda.db"
 echo "=================================================="
 echo "Press Ctrl+C to stop all services."
 
