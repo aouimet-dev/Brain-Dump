@@ -9,9 +9,26 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAME="Agenda Copilot"
 VERSION="1.0.0"
-JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 25 2>/dev/null || true)}"
+JAVA_REQUIRED=25
+
+# Version majeure d'un JDK, lue dans son fichier "release" (ex. JAVA_VERSION="25.0.1" -> 25).
+jdk_major() { sed -n 's/^JAVA_VERSION="\([0-9]*\).*/\1/p' "$1/release" 2>/dev/null || true; }
+
+# JAVA_HOME n'est gardé que s'il pointe déjà vers un JDK 25 ; sinon (ex. JDK 21 par défaut)
+# on cherche le JDK 25 installé via java_home (macOS). Le JAVA_HOME global n'est pas modifié.
+if [[ "$(jdk_major "${JAVA_HOME:-}")" != "$JAVA_REQUIRED" ]]; then
+  JAVA_HOME="$(/usr/libexec/java_home -v "$JAVA_REQUIRED" 2>/dev/null || true)"
+fi
+if [[ -z "$JAVA_HOME" || "$(jdk_major "$JAVA_HOME")" != "$JAVA_REQUIRED" ]]; then
+  echo "JDK $JAVA_REQUIRED introuvable : installe-le ou lance JAVA_HOME=/chemin/jdk-$JAVA_REQUIRED ./package.sh" >&2
+  exit 1
+fi
+# Exporté pour que mvnw compile aussi avec ce JDK, pas seulement jpackage.
+export JAVA_HOME
+export PATH="$JAVA_HOME/bin:$PATH"
+echo "JDK utilisé : $JAVA_HOME"
 JPACKAGE="$JAVA_HOME/bin/jpackage"
-[ -x "$JPACKAGE" ] || { echo "jpackage introuvable : installe un JDK 25." >&2; exit 1; }
+[ -x "$JPACKAGE" ] || { echo "jpackage introuvable dans $JAVA_HOME." >&2; exit 1; }
 
 echo "[1/3] Interface (Vite)"
 (cd "$ROOT/frontend" && npm ci --no-audit --no-fund && npm run build)
