@@ -16,6 +16,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** Un projet / sujet suivi par l'agent. Les colonnes historiques (topic_items) sont conservées. */
@@ -91,6 +93,10 @@ public class Topic {
             aliases = new ArrayList<>(aliases);
         }
         aliases.add(alias);
+    }
+
+    public void removeAliasIf(Predicate<String> predicate) {
+        aliases = aliases().stream().filter(predicate.negate()).collect(Collectors.toCollection(ArrayList::new));
     }
 
     public void park(TopicState parkedState, String waitingOn, LocalDateTime wakeUpAt) {

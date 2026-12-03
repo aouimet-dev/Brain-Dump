@@ -1,6 +1,6 @@
 package com.agenda;
 
-import com.agenda.llm.OllamaClient;
+import com.agenda.llm.LlmGateway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -11,7 +11,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(properties = "agenda.ollama.base-url=http://localhost:1")
 class ApplicationTest {
 
-    @Autowired OllamaClient ollama;
+    @Autowired LlmGateway ollama;
 
     @Test
     void startsAndReportsOllamaAsUnavailable() {

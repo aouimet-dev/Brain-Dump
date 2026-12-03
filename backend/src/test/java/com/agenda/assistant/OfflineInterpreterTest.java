@@ -27,6 +27,31 @@ class OfflineInterpreterTest {
     }
 
     @Test
+    void lowercaseHyphenatedKnownProjectIsAHeaderToo() {
+        var result = OfflineInterpreter.interpret("""
+                ABR - relire la PR
+                ats-client : pas de dispo de CSI""", List.of(topic(2, "ats-client")));
+
+        assertThat(result.actions()).hasSize(2);
+        var abr = result.actions().get(0);
+        var ats = result.actions().get(1);
+        assertThat(abr.project()).isEqualTo("ABR");
+        assertThat(abr.excerpt()).isEqualTo("relire la PR");
+        assertThat(ats.project()).isEqualTo("ats-client");
+        assertThat(ats.excerpt()).isEqualTo("pas de dispo de CSI");
+        assertThat(ats.state()).isEqualTo("WAITING_ON_OTHER");
+    }
+
+    @Test
+    void lowercaseWordsThatAreNotProjectsAreNotHeaders() {
+        var result = OfflineInterpreter.interpret("""
+                ABR - relire la PR
+                bref : rien d'autre""", List.of(topic(2, "ats-client")));
+
+        assertThat(result.actions()).singleElement().satisfies(a -> assertThat(a.excerpt()).contains("relire", "bref"));
+    }
+
+    @Test
     void knownProjectNamesAreRecognised() {
         var big = topic(3, "BIG");
         var result = OfflineInterpreter.interpret("j'ai terminé les qualifs de big", List.of(big, topic(4, "Autre")));

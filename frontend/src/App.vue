@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { MoreHorizontal, X } from 'lucide-vue-next'
-import { api } from './api.js'
+import { api, streamPost } from './api.js'
 
 import AssistantPanel from './components/AssistantPanel.vue'
 import AdvisoryHero from './components/AdvisoryHero.vue'
@@ -34,7 +34,8 @@ const toggleTheme = () => {
 // ---- État
 const dashboard = ref({ next: null, queue: [], waiting: [], done: [], agenda: [] })
 const messages = ref([])
-const thinking = ref(false)
+const thinking = ref(false) // occupé : envoi bloqué
+const live = ref(null) // message assistant en cours de streaming : { steps, thinking, content }
 const llm = ref(null)
 const mode = ref('PRODUCTION')
 const modeBusy = ref(false)
@@ -80,22 +81,48 @@ const applyTurn = (turn) => {
 }
 
 // ---- Conversation
+// Envoi en flux (SSE) : étapes, réflexion et réponse arrivent dans `live` ; `done` fait foi.
 const send = async (content) => {
-  const pendingUser = { id: `tmp-${Date.now()}`, role: 'USER', content, changes: [], options: [], createdAt: new Date().toISOString() }
+  if (thinking.value) return
+  const now = () => new Date().toISOString()
+  const pendingUser = { id: `tmp-${Date.now()}`, role: 'USER', content, changes: [], options: [], createdAt: now() }
   messages.value.push(pendingUser)
   thinking.value = true
+  live.value = { steps: [], thinking: '', content: '' }
+
+  let turn = null
+  let failure = null
+  let received = false // le serveur a répondu : le message est peut-être déjà enregistré
+  const onEvent = (fn) => (data) => { received = true; fn(data) }
   try {
-    const turn = await api.post('/api/assistant/messages', { content })
-    messages.value = messages.value.filter(m => m.id !== pendingUser.id)
-    applyTurn(turn)
+    const result = await streamPost('/api/assistant/messages/stream', { content }, {
+      step: onEvent(d => live.value.steps.push(d.text)),
+      thinking: onEvent(d => { live.value.thinking += d.text }),
+      token: onEvent(d => { live.value.content += d.text }),
+      done: onEvent(d => { turn = d }),
+      error: onEvent(d => { failure = d?.message ? `Une erreur est survenue : ${d.message}` : "Une erreur est survenue pendant le traitement de ton message." })
+    })
+    if (!turn && !failure && !result.done) failure = 'La connexion a été coupée avant la fin de la réponse.'
   } catch (e) {
     console.error(e)
-    notify("Ton message n'a pas pu être traité. Réessaie.", 'error')
-  } finally {
-    thinking.value = false
-    assistantPanel.value?.focus()
-    loadLlm()
+    failure = e.status === 400
+      ? 'Ton message est vide ou trop long (10 000 caractères maximum).'
+      : "Ton message n'a pas pu être traité. Réessaie."
   }
+
+  live.value = null
+  if (turn) {
+    messages.value = messages.value.filter(m => m.id !== pendingUser.id)
+    applyTurn(turn)
+  } else {
+    // Des changements ont pu être appliqués avant l'échec : on recharge l'historique et le plan.
+    if (received) await Promise.all([loadMessages(), loadDashboard()])
+    messages.value.push({ id: `err-${Date.now()}`, role: 'ASSISTANT', content: failure, error: true, changes: [], options: [], createdAt: now() })
+    notify(failure, 'error')
+  }
+  thinking.value = false
+  assistantPanel.value?.focus()
+  loadLlm()
 }
 
 const choose = async (messageId, option) => {
@@ -262,6 +289,7 @@ onUnmounted(() => {
           ref="assistantPanel"
           :messages="messages"
           :thinking="thinking"
+          :live="live"
           :llm="llm"
           @send="send"
           @choose="choose"

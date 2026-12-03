@@ -1,6 +1,6 @@
 package com.agenda.web;
 
-import com.agenda.llm.OllamaClient;
+import com.agenda.llm.LlmGateway;
 import com.agenda.topic.Priority;
 import com.agenda.topic.Topic;
 import com.agenda.topic.TopicRepository;
@@ -31,7 +31,7 @@ class AgendaControllerTest {
     @Autowired MockMvc mvc;
     @Autowired TopicRepository topics;
     @Autowired JdbcTemplate jdbc;
-    @MockitoBean OllamaClient ollama;
+    @MockitoBean LlmGateway ollama;
 
     @BeforeEach
     void clean() {

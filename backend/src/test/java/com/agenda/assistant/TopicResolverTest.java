@@ -1,6 +1,7 @@
 package com.agenda.assistant;
 
 import com.agenda.assistant.TopicResolver.Resolution;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -92,6 +93,78 @@ class TopicResolverTest {
         var resolution = TopicResolver.resolve(null, null, topics);
         assertThat(resolution).isInstanceOf(Resolution.Ambiguous.class);
         assertThat(((Resolution.Ambiguous) resolution).mention()).isEmpty();
+    }
+
+    /** Non-régression « ABR + ats-client » : chaque nom doit se résoudre vers son propre projet. */
+    @Nested
+    class SeveralProjectsInOneMessage {
+
+        private final List<com.agenda.topic.Topic> two = List.of(topic(1, "ABR"), topic(2, "ats-client"));
+
+        @Test
+        void eachMentionResolvesToItsOwnProjectWhateverTheSpelling() {
+            for (var spelling : List.of("ats-client", "ats client", "ATS-CLIENT", "Ats_Client", "le projet ats-client")) {
+                assertThat(TopicResolver.resolve(spelling, null, two))
+                        .as(spelling).isEqualTo(new Resolution.Existing(two.get(1), false));
+            }
+            for (var spelling : List.of("ABR", "abr", "Abr", "le projet ABR")) {
+                assertThat(TopicResolver.resolve(spelling, null, two))
+                        .as(spelling).isEqualTo(new Resolution.Existing(two.get(0), false));
+            }
+        }
+
+        @Test
+        void partialMentionOfAHyphenatedNameIsResolvedAndLearnedAsAlias() {
+            assertThat(TopicResolver.resolve("ats", null, two))
+                    .isEqualTo(new Resolution.Existing(two.get(1), true));
+        }
+
+        @Test
+        void aliasesOfEachProjectAreHonouredIndependently() {
+            var aliased = List.of(topic(1, "ABR", "Abri"), topic(2, "ats-client", "ATS"));
+            assertThat(TopicResolver.resolve("ATS", null, aliased)).isEqualTo(new Resolution.Existing(aliased.get(1), false));
+            assertThat(TopicResolver.resolve("abri", null, aliased)).isEqualTo(new Resolution.Existing(aliased.get(0), false));
+        }
+
+        @Test
+        void aWrongModelIdNeverOverridesAnExactNameMatch() {
+            // Le modèle confond les deux ids : la base fait foi.
+            assertThat(TopicResolver.resolve("ats-client", 1L, two)).isEqualTo(new Resolution.Existing(two.get(1), false));
+            assertThat(TopicResolver.resolve("ABR", 2L, two)).isEqualTo(new Resolution.Existing(two.get(0), false));
+        }
+
+        @Test
+        void newProjectBesideAnExistingOneIsCreatedNotConfused() {
+            var onlyAbr = List.of(topic(1, "ABR"));
+            assertThat(TopicResolver.resolve("ats-client", null, onlyAbr)).isEqualTo(new Resolution.Create("Ats-client"));
+            // Le modèle suggère ABR pour ats-client : on demande (jamais de fusion silencieuse).
+            var doubt = TopicResolver.resolve("ats-client", 1L, onlyAbr);
+            assertThat(doubt).isInstanceOf(Resolution.Ambiguous.class);
+            assertThat(((Resolution.Ambiguous) doubt).candidates()).containsExactly(onlyAbr.getFirst());
+        }
+
+        @Test
+        void bothProjectsInASingleMentionAreAskedAboutNotMerged() {
+            // Si le modèle met les deux noms dans une seule mention, c'est ambigu : on demande.
+            var resolution = TopicResolver.resolve("ABR et ats-client", null, two);
+            assertThat(resolution).isInstanceOf(Resolution.Ambiguous.class);
+            assertThat(((Resolution.Ambiguous) resolution).candidates()).containsExactlyInAnyOrderElementsOf(two);
+        }
+
+        @Test
+        void bothNamesAreDetectedInTheSameMessage() {
+            var message = "Pas de dispo de Paul pour les tests d'ABR, et le déploiement d'ats-client est bloqué par CSI";
+            assertThat(TopicResolver.mentionedIn(message, two)).containsExactlyInAnyOrderElementsOf(two);
+        }
+
+        @Test
+        void similarShortAcronymsAreAskedAboutRatherThanGuessed() {
+            // « ABR » nouveau, « ABC » existant : jamais fusionnés automatiquement (score < SURE), question posée.
+            var existing = List.of(topic(1, "ABC"), topic(2, "ats-client"));
+            var resolution = TopicResolver.resolve("ABR", null, existing);
+            assertThat(resolution).isInstanceOf(Resolution.Ambiguous.class);
+            assertThat(((Resolution.Ambiguous) resolution).candidates()).containsExactly(existing.getFirst());
+        }
     }
 
     @Test

@@ -1,7 +1,7 @@
 package com.agenda.settings;
 
 import com.agenda.config.AppMode;
-import com.agenda.llm.OllamaClient;
+import com.agenda.llm.LlmGateway;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
@@ -21,9 +21,9 @@ class SettingsController {
     record LlmModelDto(String model) { }
 
     private final SettingsService settings;
-    private final OllamaClient ollama;
+    private final LlmGateway ollama;
 
-    SettingsController(SettingsService settings, OllamaClient ollama) {
+    SettingsController(SettingsService settings, LlmGateway ollama) {
         this.settings = settings;
         this.ollama = ollama;
     }
@@ -51,18 +51,18 @@ class SettingsController {
     }
 
     @GetMapping("/llm")
-    OllamaClient.Status llm() {
+    LlmGateway.Status llm() {
         return ollama.status();
     }
 
     @PutMapping("/llm/model")
-    OllamaClient.Status selectModel(@RequestBody LlmModelDto request) {
+    LlmGateway.Status selectModel(@RequestBody LlmModelDto request) {
         ollama.selectModel(request != null ? request.model() : null);
         return ollama.status();
     }
 
     @PutMapping("/llm")
-    OllamaClient.Status updateLlm(@RequestBody LlmModelDto request) {
+    LlmGateway.Status updateLlm(@RequestBody LlmModelDto request) {
         ollama.selectModel(request != null ? request.model() : null);
         return ollama.status();
     }

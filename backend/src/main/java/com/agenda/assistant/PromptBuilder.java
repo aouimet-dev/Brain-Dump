@@ -1,6 +1,6 @@
 package com.agenda.assistant;
 
-import com.agenda.llm.OllamaClient.Message;
+import com.agenda.llm.LlmGateway.Message;
 import com.agenda.planning.PriorityEngine.Ranked;
 import com.agenda.topic.Topic;
 
@@ -12,7 +12,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
-/** Construit la conversation envoyée au LLM : règles, contexte de la base active, historique récent. */
+/**
+ * Contexte partagé par les prompts des passes 1 à 3 ({@link #context}, {@link #calendar}, {@link #conversation}) et
+ * prompt principal de repli ({@link #build}), utilisé seulement quand la passe 1 voit une question ou aucun projet.
+ */
 final class PromptBuilder {
 
     static final String SYSTEM = """
@@ -95,6 +98,25 @@ final class PromptBuilder {
 
     static String context(String userMessage, List<Topic> topics, List<Ranked> ranked, LocalDateTime now) {
         var sb = new StringBuilder("CONTEXTE\n");
+        sb.append(calendar(now));
+
+        sb.append("\nPROJETS (id | nom | autres noms | état | résumé | prochaine étape | échéance) :\n");
+        if (topics.isEmpty()) sb.append("(aucun projet pour l'instant)\n");
+        for (var t : topics) {
+            sb.append("- ").append(t.getId()).append(" | ").append(t.getTitle())
+                    .append(" | ").append(t.aliases().isEmpty() ? "-" : String.join(", ", t.aliases()))
+                    .append(" | ").append(state(t))
+                    .append(" | ").append(orDash(t.getCurrentSummary()))
+                    .append(" | ").append(orDash(t.getNextStep()))
+                    .append(" | ").append(t.getDueOn() == null ? "-" : t.getDueOn().toString())
+                    .append('\n');
+        }
+        return contextTail(sb, userMessage, topics, ranked);
+    }
+
+    /** « Maintenant » et le calendrier des prochains jours (pour convertir « vendredi » en date). */
+    static String calendar(LocalDateTime now) {
+        var sb = new StringBuilder();
         sb.append("Maintenant : ").append(NOW.format(now)).append('\n');
 
         sb.append("CALENDRIER : ");
@@ -110,18 +132,11 @@ final class PromptBuilder {
             sb.append(label).append(" = ").append(d).append(i < CALENDAR_DAYS - 1 ? " ; " : "\n");
         }
 
-        sb.append("\nPROJETS (id | nom | autres noms | état | résumé | prochaine étape | échéance) :\n");
-        if (topics.isEmpty()) sb.append("(aucun projet pour l'instant)\n");
-        for (var t : topics) {
-            sb.append("- ").append(t.getId()).append(" | ").append(t.getTitle())
-                    .append(" | ").append(t.aliases().isEmpty() ? "-" : String.join(", ", t.aliases()))
-                    .append(" | ").append(state(t))
-                    .append(" | ").append(orDash(t.getCurrentSummary()))
-                    .append(" | ").append(orDash(t.getNextStep()))
-                    .append(" | ").append(t.getDueOn() == null ? "-" : t.getDueOn().toString())
-                    .append('\n');
-        }
+        return sb.toString();
+    }
 
+    /** Suite du contexte global : projets nommés dans le message, priorités et horaire. */
+    private static String contextTail(StringBuilder sb, String userMessage, List<Topic> topics, List<Ranked> ranked) {
         var mentioned = TopicResolver.mentionedIn(userMessage, topics);
         if (!mentioned.isEmpty()) {
             sb.append("\nPROJETS NOMMÉS DANS LE MESSAGE : ")

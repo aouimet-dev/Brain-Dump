@@ -18,6 +18,14 @@ Tout tourne sur ta machine : Spring Boot + SQLite + un modèle Ollama local. Auc
 | « Le truc Desjardins, c'est pas pressé » | Reconnaît le projet par sa description, baisse la priorité |
 | « big » alors que tu as *BIG data* et *BIG infra* | Te demande lequel ; ta réponse est retenue pour la prochaine fois |
 | « Je fais quoi maintenant ? » / « C'est quoi mon horaire ? » | Répond sans rien modifier |
+| « ABR attend Paul, et pour ats-client j'ai fini les tests » | Comprend les **deux projets** dans le même message et met chacun à jour séparément |
+| « Plus d'échéance pour ABR », « je n'attends plus Paul », « ce n'est plus urgent » | Efface le champ visé (échéance, attente, priorité…) |
+| « Renomme ABR en ABR-v2 », « ats-client s'appelle aussi ATS » | Renomme (l'ancien nom reste reconnu) ou ajoute / retire un surnom |
+| « Supprime le projet KIT », « ABR fait maintenant partie d'ats-client » | Te demande de **confirmer** (boutons Confirmer / Annuler, ou « oui » / « annule ») avant de supprimer ou de fusionner |
+
+Pendant qu'il travaille, tu vois sa progression (« Je cherche les projets… », « Analyse de ABR… »), sa **réflexion**
+dans un bloc repliable si le modèle en produit (ex. `qwen3`), puis la réponse qui s'écrit en direct. Il comprend en 3 passes :
+quels projets, quoi changer pour chacun, puis une réponse basée sur ce qui a vraiment été fait.
 
 L'ordre de travail (« À faire maintenant », « Ensuite ») est calculé de façon déterministe et explicable
 (échéance, priorité, retour d'attente, effort, temps sans y toucher) : bouton **Pourquoi ?**.
@@ -34,7 +42,8 @@ L'ordre de travail (« À faire maintenant », « Ensuite ») est calculé de fa
 
    L'application choisit automatiquement le meilleur modèle installé (liste `agenda.ollama.preferred`).
    Pour en imposer un : variable d'environnement `AGENDA_OLLAMA_MODEL`. Sans Ollama, elle fonctionne quand même
-   en mode simplifié (en-têtes `PROJET - …` et noms de projets connus).
+   en mode simplifié (en-têtes `PROJET - …` et noms de projets connus). Les modèles sans mode « réflexion »
+   fonctionnent aussi : le bloc Réflexion est alors simplement absent.
 
 2. Construis l'application **sur la plateforme cible** (jpackage embarque un runtime Java 25 ; pas besoin de Java
    pour l'utiliser) :
@@ -64,5 +73,12 @@ Tes vraies données ne sont jamais touchées ; l'application redémarre toujours
 ```bash
 ./start.sh                    # API :8080 + interface Vite :5173 (rechargement à chaud)
 cd backend && ./mvnw test     # tests (le LLM est simulé ; aucune donnée réelle touchée)
+cd frontend && npm test       # analyseur du flux SSE
 ```
-Prérequis : JDK 25, Node 18+.
+Prérequis : **JDK 25 obligatoire pour les tests** (avec un autre `java` par défaut, par exemple sur macOS :
+`JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home mvn test`), Node 18+.
+
+Le LLM est appelé via Spring AI (`spring-ai-ollama`). Réglages `agenda.ollama.*` (ou variables d'environnement) :
+`base-url` (`OLLAMA_HOST`), `model` (`AGENDA_OLLAMA_MODEL`), `preferred`, `timeout` (120 s), `num-ctx` (8192), `keep-alive` (1 h).
+L'assistant répond en streaming (SSE) sur `POST /api/assistant/messages/stream` ; les endpoints non streamés
+(`POST /api/assistant/messages`, `/{id}/clarify`) restent disponibles. Détails : [`ARCHITECTURE.md`](ARCHITECTURE.md) §5.

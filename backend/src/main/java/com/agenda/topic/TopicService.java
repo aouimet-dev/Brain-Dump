@@ -7,6 +7,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Actions directes de l'utilisateur sur un projet (boutons de l'interface). */
@@ -58,6 +59,30 @@ public class TopicService {
     public void delete(long id) {
         notes.deleteByTopicId(id);
         topics.deleteById(id);
+    }
+
+    /**
+     * Fusionne {@code sourceId} dans {@code targetId} : les notes de la source passent à la cible, ses noms (titre
+     * et alias) deviennent des alias de la cible (sauf ceux qu'elle porte déjà), puis la source est supprimée.
+     * Tout ou rien : une seule transaction.
+     */
+    @Transactional
+    public MergeResult merge(long sourceId, long targetId) {
+        if (sourceId == targetId) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Impossible de fusionner un projet avec lui-même");
+        }
+        var source = find(sourceId);
+        var target = find(targetId);
+        var aliases = new ArrayList<String>();
+        source.names().map(String::strip).filter(name -> !name.isEmpty()).forEach(name -> {
+            if (target.names().noneMatch(name::equalsIgnoreCase)) {
+                target.addAlias(name);
+                aliases.add(name);
+            }
+        });
+        int moved = notes.moveNotes(sourceId, targetId);
+        topics.delete(source);
+        return new MergeResult(TopicDto.of(target), moved, List.copyOf(aliases));
     }
 
     @Transactional(readOnly = true)

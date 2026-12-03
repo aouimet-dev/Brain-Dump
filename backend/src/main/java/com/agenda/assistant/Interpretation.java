@@ -2,7 +2,11 @@ package com.agenda.assistant;
 
 import java.util.List;
 
-/** Ce que le LLM a compris d'un message (sortie JSON contrainte par {@link #SCHEMA}). */
+/**
+ * Ancien format « tout en un » (sortie JSON contrainte par {@link #SCHEMA}). Il ne sert plus que de repli : le prompt
+ * principal quand la passe 1 voit une question ou aucun projet, et le mode hors-ligne ({@link OfflineInterpreter}).
+ * Le pipeline normal passe par {@link Extraction} (passe 1) puis {@link Operation} (passe 2).
+ */
 record Interpretation(String reply, List<Action> actions) {
 
     Interpretation {

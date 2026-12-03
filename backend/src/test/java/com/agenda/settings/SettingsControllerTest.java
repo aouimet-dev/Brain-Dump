@@ -1,7 +1,7 @@
 package com.agenda.settings;
 
 import com.agenda.config.AppMode;
-import com.agenda.llm.OllamaClient;
+import com.agenda.llm.LlmGateway;
 import com.agenda.topic.Topic;
 import com.agenda.topic.TopicRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -31,7 +31,7 @@ class SettingsControllerTest {
     @Autowired MockMvc mvc;
     @Autowired SettingsService settings;
     @Autowired TopicRepository topics;
-    @MockitoBean OllamaClient ollama;
+    @MockitoBean LlmGateway ollama;
 
     @AfterEach
     void backToProduction() {
@@ -61,7 +61,7 @@ class SettingsControllerTest {
 
     @Test
     void canSelectLlmModel() throws Exception {
-        when(ollama.status()).thenReturn(new OllamaClient.Status(true, "qwen2.5:14b", List.of("qwen2.5:7b", "qwen2.5:14b")));
+        when(ollama.status()).thenReturn(new LlmGateway.Status(true, "qwen2.5:14b", List.of("qwen2.5:7b", "qwen2.5:14b")));
 
         mvc.perform(put("/api/settings/llm/model")
                         .contentType(MediaType.APPLICATION_JSON)

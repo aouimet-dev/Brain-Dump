@@ -1,10 +1,12 @@
 <script setup>
 import { ref, computed, nextTick, watch, onMounted } from 'vue'
-import { ArrowUp, ChevronDown } from 'lucide-vue-next'
+import { ArrowUp, ChevronDown, ChevronRight, Check } from 'lucide-vue-next'
 
 const props = defineProps({
   messages: { type: Array, default: () => [] },
   thinking: { type: Boolean, default: false },
+  // Message assistant en cours de streaming : { steps: string[], thinking: string, content: string }
+  live: { type: Object, default: null },
   llm: { type: Object, default: null }
 })
 const emit = defineEmits(['send', 'choose', 'open', 'change-model'])
@@ -49,15 +51,29 @@ const autosize = () => {
   el.style.height = `${Math.min(el.scrollHeight, 200)}px`
 }
 
+// Bloc « Réflexion » : replié par défaut, à chaque nouvelle réponse.
+const showReflection = ref(false)
+watch(() => !!props.live, () => { showReflection.value = false })
+
 const scrollToEnd = () => nextTick(() => {
   if (thread.value) thread.value.scrollTop = thread.value.scrollHeight
 })
-watch(() => [props.messages.length, props.thinking], scrollToEnd)
+// Pendant le flux, on ne suit le bas que si l'utilisateur n'a pas remonté dans la conversation.
+const nearEnd = () => {
+  const el = thread.value
+  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120
+}
+watch(() => [props.messages.length, props.thinking, !!props.live], scrollToEnd)
+watch(
+  () => [props.live?.steps.length, props.live?.thinking.length, props.live?.content.length, showReflection.value],
+  () => { if (props.live && nearEnd()) scrollToEnd() },
+  { flush: 'pre' }
+)
 onMounted(() => { scrollToEnd(); input.value?.focus() })
 
 const changeVerb = {
   CREATED: 'Créé', UPDATED: 'Mis à jour', WAITING: 'En attente', POSTPONED: 'Reporté',
-  COMPLETED: 'Terminé', REOPENED: 'Rouvert'
+  COMPLETED: 'Terminé', REOPENED: 'Rouvert', RENAMED: 'Renommé', CLEARED: 'Effacé', ALIASED: 'Alias', MERGED: 'Fusionné', DELETED: 'Supprimé'
 }
 
 const time = (iso) => new Date(iso).toLocaleTimeString('fr-CA', { hour: '2-digit', minute: '2-digit' })
@@ -67,7 +83,7 @@ defineExpose({ focus: () => input.value?.focus() })
 
 <template>
   <section class="flex h-full min-h-0 flex-col" aria-label="Conversation avec ton agent">
-    <div ref="thread" class="flex-1 space-y-4 overflow-y-auto px-5 py-5" aria-live="polite">
+    <div ref="thread" class="flex-1 space-y-4 overflow-y-auto px-5 py-5" :aria-live="live ? 'off' : 'polite'">
       <div v-if="messages.length === 0" class="pt-6 text-muted">
         <p class="text-[17px] font-semibold text-ink">Dis-moi ce qui se passe.</p>
         <p class="mt-2 leading-relaxed">
@@ -90,13 +106,19 @@ defineExpose({ focus: () => input.value?.focus() })
       >
         <div
           class="max-w-[88%] rounded-lg px-4 py-2.5 text-[15px] leading-relaxed"
-          :class="m.role === 'USER' ? 'bg-sunken text-ink whitespace-pre-line' : 'border border-line bg-surface text-ink'"
+          :class="m.role === 'USER' ? 'bg-sunken text-ink whitespace-pre-line' : m.error ? 'border border-danger bg-surface text-danger' : 'border border-line bg-surface text-ink'"
+          :role="m.error ? 'alert' : undefined"
         >
           <p>{{ m.content }}</p>
 
           <ul v-if="m.changes?.length" class="mt-2 space-y-1 border-t border-line pt-2 text-[13px]">
             <li v-for="(c, i) in m.changes" :key="i">
-              <button class="text-left hover:underline underline-offset-4" @click="emit('open', c.topicId)">
+              <button
+                class="text-left"
+                :class="c.topicId ? 'hover:underline underline-offset-4' : 'cursor-default'"
+                :disabled="!c.topicId"
+                @click="emit('open', c.topicId)"
+              >
                 <span class="font-semibold">{{ c.title }}</span>
                 <span class="text-faint"> · {{ changeVerb[c.kind] }}</span>
                 <span v-if="c.detail && c.detail !== 'Mis à jour' && c.detail !== 'Nouveau projet' && c.detail !== 'Terminé'"
@@ -122,7 +144,48 @@ defineExpose({ focus: () => input.value?.focus() })
         </div>
       </div>
 
-      <div v-if="thinking" class="flex justify-start">
+      <!-- Réponse en cours : étapes, réflexion repliable, texte qui s'écrit -->
+      <div v-if="live" class="flex justify-start">
+        <div class="w-full max-w-[88%] rounded-lg border border-line bg-surface px-4 py-2.5 text-[15px] leading-relaxed text-ink" aria-label="Réponse en cours">
+          <ul v-if="live.steps.length" class="space-y-1 text-[13px]">
+            <li
+              v-for="(s, i) in live.steps"
+              :key="i"
+              class="flex items-start gap-1.5"
+              :class="i === live.steps.length - 1 && !live.content ? 'text-ink' : 'text-faint'"
+            >
+              <Check v-if="i < live.steps.length - 1 || live.content" class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span v-else class="mt-1.5 inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"></span>
+              <span>{{ s }}</span>
+            </li>
+          </ul>
+
+          <div v-if="live.thinking" class="mt-2">
+            <button
+              type="button"
+              class="flex items-center gap-1 text-[13px] text-muted hover:text-ink"
+              :aria-expanded="showReflection"
+              @click="showReflection = !showReflection"
+            >
+              <ChevronRight class="h-3.5 w-3.5 transition-transform" :class="showReflection ? 'rotate-90' : ''" />
+              Réflexion
+            </button>
+            <p
+              v-if="showReflection"
+              class="mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap border-l-2 border-line pl-3 text-[13px] italic text-muted"
+            >{{ live.thinking }}</p>
+          </div>
+
+          <p v-if="live.content" class="whitespace-pre-line" :class="live.steps.length || live.thinking ? 'mt-2' : ''">{{ live.content }}</p>
+          <span v-else-if="!live.steps.length" class="inline-flex gap-1 text-muted" aria-label="L'agent réfléchit">
+            <span class="h-1.5 w-1.5 animate-bounce rounded-full bg-faint"></span>
+            <span class="h-1.5 w-1.5 animate-bounce rounded-full bg-faint [animation-delay:150ms]"></span>
+            <span class="h-1.5 w-1.5 animate-bounce rounded-full bg-faint [animation-delay:300ms]"></span>
+          </span>
+        </div>
+      </div>
+
+      <div v-else-if="thinking" class="flex justify-start">
         <div class="rounded-lg border border-line bg-surface px-4 py-2.5 text-[15px] text-muted">
           <span class="inline-flex gap-1" aria-label="L'agent réfléchit">
             <span class="h-1.5 w-1.5 animate-bounce rounded-full bg-faint"></span>
