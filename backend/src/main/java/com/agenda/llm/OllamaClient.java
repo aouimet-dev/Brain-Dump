@@ -35,6 +35,7 @@ public class OllamaClient {
     private final RestClient http;
     private final OllamaProperties props;
     private final ObjectMapper json;
+    private volatile String selectedModel;
 
     public OllamaClient(OllamaProperties props, ObjectMapper json) {
         var factory = new SimpleClientHttpRequestFactory();
@@ -43,6 +44,16 @@ public class OllamaClient {
         this.http = RestClient.builder().baseUrl(props.baseUrl()).requestFactory(factory).build();
         this.props = props;
         this.json = json;
+        this.selectedModel = props.model();
+    }
+
+    public void selectModel(String model) {
+        this.selectedModel = model != null && !model.isBlank() ? model.trim() : null;
+        log.info("Modèle sélectionné : {}", this.selectedModel != null ? this.selectedModel : "(auto)");
+    }
+
+    public String selectedModel() {
+        return selectedModel;
     }
 
     public Status status() {
@@ -85,11 +96,12 @@ public class OllamaClient {
 
     private List<String> installedModels() {
         var tags = http.get().uri("/api/tags").retrieve().body(Tags.class);
-        return tags == null || tags.models() == null ? List.of() : tags.models().stream().map(Tag::name).toList();
+        return tags == null || tags.models() == null ? List.of()
+                : tags.models().stream().map(Tag::name).filter(n -> !n.contains("embed")).toList();
     }
 
     Optional<String> pickModel(List<String> installed) {
-        return pickModel(props.model(), props.preferred(), installed);
+        return pickModel(selectedModel, props.preferred(), installed);
     }
 
     static Optional<String> pickModel(String configured, List<String> preferred, List<String> installed) {

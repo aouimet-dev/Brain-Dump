@@ -13,7 +13,11 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -53,5 +57,19 @@ class SettingsControllerTest {
     void massOperationsAreRefusedOutsideSandbox() throws Exception {
         mvc.perform(post("/api/settings/sandbox/reset")).andExpect(status().isConflict());
         mvc.perform(post("/api/settings/sandbox/seed")).andExpect(status().isConflict());
+    }
+
+    @Test
+    void canSelectLlmModel() throws Exception {
+        when(ollama.status()).thenReturn(new OllamaClient.Status(true, "qwen2.5:14b", List.of("qwen2.5:7b", "qwen2.5:14b")));
+
+        mvc.perform(put("/api/settings/llm/model")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"qwen2.5:14b\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(true))
+                .andExpect(jsonPath("$.model").value("qwen2.5:14b"));
+
+        verify(ollama).selectModel("qwen2.5:14b");
     }
 }

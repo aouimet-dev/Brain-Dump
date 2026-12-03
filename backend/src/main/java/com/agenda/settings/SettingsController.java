@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 class SettingsController {
 
     record ModeDto(@NotNull AppMode mode) { }
+    record LlmModelDto(String model) { }
 
     private final SettingsService settings;
     private final OllamaClient ollama;
@@ -51,6 +52,18 @@ class SettingsController {
 
     @GetMapping("/llm")
     OllamaClient.Status llm() {
+        return ollama.status();
+    }
+
+    @PutMapping("/llm/model")
+    OllamaClient.Status selectModel(@RequestBody LlmModelDto request) {
+        ollama.selectModel(request != null ? request.model() : null);
+        return ollama.status();
+    }
+
+    @PutMapping("/llm")
+    OllamaClient.Status updateLlm(@RequestBody LlmModelDto request) {
+        ollama.selectModel(request != null ? request.model() : null);
         return ollama.status();
     }
 }

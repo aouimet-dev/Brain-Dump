@@ -1,13 +1,20 @@
 <script setup>
 import { ref, computed, nextTick, watch, onMounted } from 'vue'
-import { ArrowUp } from 'lucide-vue-next'
+import { ArrowUp, ChevronDown } from 'lucide-vue-next'
 
 const props = defineProps({
   messages: { type: Array, default: () => [] },
   thinking: { type: Boolean, default: false },
   llm: { type: Object, default: null }
 })
-const emit = defineEmits(['send', 'choose', 'open'])
+const emit = defineEmits(['send', 'choose', 'open', 'change-model'])
+
+const onModelChange = (e) => {
+  const model = e.target.value
+  if (model && model !== props.llm?.model) {
+    emit('change-model', model)
+  }
+}
 
 const draft = ref('')
 const thread = ref(null)
@@ -147,11 +154,32 @@ defineExpose({ focus: () => input.value?.focus() })
           <ArrowUp class="h-4 w-4" stroke-width="2.5" />
         </button>
       </div>
-      <p class="mt-1.5 px-1 text-[12px] text-faint">
-        <template v-if="llm === null">Connexion…</template>
-        <template v-else-if="llm.available && llm.model">Modèle local : {{ llm.model }}</template>
-        <template v-else>Ollama hors ligne : compréhension simplifiée (en-têtes « PROJET - … » et noms connus)</template>
-      </p>
+      <div class="mt-1.5 flex flex-wrap items-center justify-between gap-1 px-1 text-[12px] text-faint">
+        <template v-if="llm === null">
+          <span>Connexion…</span>
+        </template>
+        <template v-else-if="llm.available && llm.model">
+          <div class="flex items-center gap-1.5">
+            <span>Modèle local :</span>
+            <div v-if="llm.installed?.length > 1" class="relative inline-flex items-center">
+              <select
+                :value="llm.model"
+                class="cursor-pointer appearance-none rounded border border-line bg-surface py-0.5 pl-1.5 pr-5 text-[12px] font-medium text-ink transition hover:border-faint focus:border-accent focus:outline-none"
+                aria-label="Choisir le modèle de langage"
+                @change="onModelChange"
+              >
+                <option v-for="m in llm.installed" :key="m" :value="m">{{ m }}</option>
+                <option v-if="llm.model && !llm.installed?.includes(llm.model)" :value="llm.model">{{ llm.model }}</option>
+              </select>
+              <ChevronDown class="pointer-events-none absolute right-1 h-3 w-3 text-faint" />
+            </div>
+            <span v-else class="font-medium text-ink">{{ llm.model }}</span>
+          </div>
+        </template>
+        <template v-else>
+          <span>Ollama hors ligne : compréhension simplifiée (en-têtes « PROJET - … » et noms connus)</span>
+        </template>
+      </div>
     </form>
   </section>
 </template>

@@ -48,8 +48,26 @@ COMMON=(--name "$NAME" --app-version "$VERSION" --vendor "Agenda Copilot"
         --dest "$DIST")
 
 if [[ "$(uname)" == "Darwin" ]]; then
+  # --jlink-options remplace les défauts de jpackage (dont --strip-native-commands) : le runtime
+  # garde bin/java, que le lanceur natif exécute.
   "$JPACKAGE" --type app-image "${COMMON[@]}" --icon "$ROOT/packaging/icons/agenda.icns" \
-      --mac-package-identifier com.agenda.copilot
+      --mac-package-identifier com.agenda.copilot \
+      --jlink-options "--strip-debug --no-man-pages --no-header-files"
+
+  # Lanceur natif (Cocoa + WKWebView) : remplace l'exécutable principal généré par jpackage
+  # pour que l'app possède l'identité Dock (clic Dock, Cmd+Tab, fenêtre minimisée).
+  echo "[3/3] Lanceur natif macOS (swiftc + signature ad hoc)"
+  command -v swiftc >/dev/null 2>&1 || {
+    echo "swiftc introuvable : installe les outils de ligne de commande Xcode (xcode-select --install)." >&2
+    exit 1
+  }
+  APP="$DIST/$NAME.app"
+  # Nom de l'exécutable déclaré dans Info.plist (CFBundleExecutable).
+  EXEC_NAME="$(plutil -extract CFBundleExecutable raw -o - "$APP/Contents/Info.plist")"
+  swiftc -O -framework Cocoa -framework WebKit \
+      "$ROOT/packaging/macos/AgendaLauncher.swift" -o "$APP/Contents/MacOS/$EXEC_NAME"
+  # Le remplacement invalide la signature de jpackage : re-signature ad hoc avant le .dmg.
+  codesign --force --deep -s - "$APP"
   "$JPACKAGE" --type dmg --name "$NAME" --app-version "$VERSION" --app-image "$DIST/$NAME.app" --dest "$DIST"
   echo "OK : $DIST/$NAME.app (glisse-la dans Applications ou le Dock)"
 else

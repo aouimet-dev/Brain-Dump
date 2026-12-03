@@ -162,6 +162,13 @@ const resetDemo = async () => {
   modeBusy.value = false
 }
 
+const changeModel = async (model) => {
+  await attempt(async () => {
+    llm.value = await api.put('/api/settings/llm/model', { model })
+    notify(`Modèle changé : ${llm.value.model || model}`)
+  }, 'Impossible de changer de modèle.')
+}
+
 // ---- Cycle de vie
 const onKeydown = (e) => { if (e.key === 'Escape') closeOverlays() }
 const closeMenu = () => { showMenu.value = false }
@@ -210,6 +217,19 @@ onUnmounted(() => {
               <button class="block w-full px-4 py-2 text-left hover:bg-sunken disabled:opacity-50" :disabled="modeBusy" @click="toggleMode">
                 {{ isSandbox ? 'Quitter le mode test' : 'Mode test (démo)' }}
               </button>
+              <div v-if="llm?.available && llm?.installed?.length > 1" class="border-t border-line mt-1 pt-1">
+                <div class="px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-faint">Modèle IA</div>
+                <button
+                  v-for="m in llm.installed"
+                  :key="m"
+                  class="flex w-full items-center justify-between px-4 py-1.5 text-left text-[13px] hover:bg-sunken"
+                  :class="m === llm.model ? 'font-semibold text-accent' : 'text-ink'"
+                  @click="changeModel(m); showMenu = false"
+                >
+                  <span>{{ m }}</span>
+                  <span v-if="m === llm.model" class="text-[11px]">Actif</span>
+                </button>
+              </div>
             </div>
           </div>
         </nav>
@@ -246,6 +266,7 @@ onUnmounted(() => {
           @send="send"
           @choose="choose"
           @open="openTopic"
+          @change-model="changeModel"
         />
       </aside>
     </div>

@@ -27,6 +27,9 @@ import java.util.stream.Stream;
  * Mode application de bureau (profil {@code desktop}, activé par le lanceur jpackage) :
  * démarre Ollama au besoin, ouvre l'interface dans une fenêtre dédiée (Edge/Chrome en mode « app »)
  * et arrête le serveur quand la fenêtre est fermée.
+ * <p>
+ * Sur macOS, le lanceur natif possède la fenêtre et passe {@code -Dagenda.window=native} : ni navigateur ni
+ * arrêt sur fermeture de fenêtre ici, le lanceur envoie SIGTERM au JVM (arrêt gracieux de Spring).
  */
 @Component
 @ConditionalOnProperty(name = "agenda.desktop", havingValue = "true")
@@ -40,6 +43,7 @@ public class DesktopLauncher implements ApplicationListener<ApplicationReadyEven
     public void onApplicationEvent(ApplicationReadyEvent event) {
         var env = event.getApplicationContext().getEnvironment();
         startOllamaIfNeeded(env.getProperty("agenda.ollama.base-url", "http://localhost:11434"));
+        if (nativeWindow()) return;
 
         var url = "http://localhost:" + env.getProperty("local.server.port", "8080");
         openWindow(url).ifPresentOrElse(
@@ -62,9 +66,18 @@ public class DesktopLauncher implements ApplicationListener<ApplicationReadyEven
         }
         var url = "http://localhost:" + System.getProperty("server.port", Optional.ofNullable(System.getenv("AGENDA_PORT")).orElse("8080"));
         if (!responds(url + "/api/settings/mode")) return false;
+        if (nativeWindow()) {
+            log.info("Agenda Copilot tourne déjà : fenêtre gérée par le lanceur natif");
+            return true;
+        }
         log.info("Agenda Copilot tourne déjà : ouverture de la fenêtre");
         openWindow(url).ifPresentOrElse(_ -> { }, () -> browse(url));
         return true;
+    }
+
+    /** Vrai quand le lanceur natif (macOS) possède la fenêtre : aucun navigateur à ouvrir ni à surveiller. */
+    private static boolean nativeWindow() {
+        return "native".equals(System.getProperty("agenda.window"));
     }
 
     private static Optional<Process> openWindow(String url) {

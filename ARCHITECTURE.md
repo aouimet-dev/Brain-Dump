@@ -13,19 +13,16 @@ décide de la prochaine tâche. Livré en application de bureau Windows/macOS vi
 
 | Couche | Technologie |
 |---|---|
-| Backend | Java 25, Spring Boot 4.2 (webmvc, data-jpa, validation). Pas de Lombok, pas de Spring AI |
+| Backend | Java 25, Spring Boot 4.2 (webmvc, data-jpa, validation). Pas de Lombok |
 | Persistance | SQLite (`sqlite-jdbc`) + `hibernate-community-dialects`, `ddl-auto: update` |
 | LLM | Ollama `/api/chat` avec sortie JSON **contrainte par schéma** (`format`), via `RestClient` (`OllamaClient`, ~100 lignes) |
 | Frontend | Vue 3 (`<script setup>`), Vite 6, Tailwind 3, `lucide-vue-next` |
-| Bureau | `jpackage` (runtime embarqué) + `DesktopLauncher` (fenêtre Edge/Chrome `--app`) |
+| Bureau | `jpackage` (runtime embarqué) + `DesktopLauncher` (Windows : fenêtre Edge/Chrome `--app` ; macOS : lanceur Swift natif, fenêtre WebKit) |
 | Tests | JUnit 5, AssertJ, Mockito (`@MockitoBean OllamaClient`), MockMvc |
 
 Langue : UI, prompts, messages et logs en **français**. Code idiomatique Java 25 : records, interfaces scellées,
 `switch` à motifs (dont `case null`, motifs d'enregistrement), variables anonymes `_`, `List.getFirst/reversed`,
 `Stream.mapMulti`, `Math.clamp`.
-
-**Pourquoi pas Spring AI ?** Un seul appel LLM ; le client maison fait ~100 lignes. Spring AI ajoute un gros arbre
-de dépendances et il faudrait quand même écrire le choix du modèle selon la machine, la lecture tolérante et le mode hors-ligne.
 
 ## 3. Packages (`backend/src/main/java/com/agenda`)
 
@@ -112,6 +109,12 @@ Reset/seed : **409 hors sandbox** (`requireSandbox()`).
 - Le lanceur passe `-Dspring.profiles.active=desktop` → `application-desktop.yml` (`agenda.desktop=true`, log dans `~/.agenda-copilot/app.log`).
 - `DesktopLauncher` : démarre `ollama serve` s'il ne répond pas ; ouvre Edge/Chrome `--app` avec un profil dédié
   (`~/.agenda-copilot/window`) ; **fermer la fenêtre arrête l'application** ; instance unique (2ᵉ lancement = rouvre la fenêtre).
+- **macOS** : `package.sh` remplace l'exécutable généré par jpackage par `packaging/macos/AgendaLauncher.swift`
+  (`swiftc`, signature ad hoc, `--jlink-options` sans `--strip-native-commands` pour garder `bin/java`). Ce processus Cocoa
+  porte l'identité `com.agenda.copilot` (Dock, Cmd+Tab), affiche `http://localhost:8080` dans une `NSWindow` + `WKWebView` et lance
+  le JVM embarqué avec les options du `.cfg` + `-Dagenda.window=native`. Dans ce mode `DesktopLauncher` ne démarre que
+  Ollama (pas de Chrome, pas d'arrêt sur fermeture de fenêtre) ; clic Dock / Cmd+Tab / relance = comportement AppKit
+  (la fenêtre existante revient au premier plan, pas de 2ᵉ instance). Fermer la fenêtre ou quitter envoie SIGTERM au JVM (arrêt gracieux).
 - Icônes : `packaging/icons/` (`.ico`, `.icns`, `.png`).
 
 ## 10. Configuration (`application.yml`)
@@ -134,7 +137,6 @@ cd backend && ./mvnw test
 
 1. Lire ce fichier, puis `AssistantService`, `TopicResolver`, `PromptBuilder`.
 2. Ne jamais écrire dans `~/.agenda-copilot/agenda.db` depuis un test ou un script.
-3. Pas de nouvelle dépendance sans nécessité réelle.
-4. Frontend : pas de `confirm()/alert()` ; jetons de couleur Tailwind (`bg-surface`, `text-ink`, `text-muted`, `border-line`, `text-accent`…) définis dans `style.css` ; une seule couleur d'accent.
-5. `backend/src/main/resources/static/` est généré par Vite (ignoré par git).
-6. Mettre à jour README.md et ce fichier à chaque changement d'architecture.
+3. Frontend : pas de `confirm()/alert()` ; jetons de couleur Tailwind (`bg-surface`, `text-ink`, `text-muted`, `border-line`, `text-accent`…) définis dans `style.css` ; une seule couleur d'accent.
+4. `backend/src/main/resources/static/` est généré par Vite (ignoré par git).
+5. Mettre à jour README.md et ce fichier à chaque changement d'architecture.

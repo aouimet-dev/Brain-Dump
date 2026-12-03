@@ -48,8 +48,9 @@ L'ordre de travail (« À faire maintenant », « Ensuite ») est calculé de fa
    ```
    Le workflow GitHub Actions `package` construit les deux (Windows + macOS) sur un tag `v*` ou à la demande.
 
-3. Lance l'app : elle démarre Ollama si besoin, ouvre une fenêtre dédiée (Edge ou Chrome en mode application,
-   sinon ton navigateur) et s'arrête quand tu fermes la fenêtre. Relancer l'app quand elle tourne déjà rouvre la fenêtre.
+3. Lance l'app : elle démarre Ollama si besoin, ouvre une fenêtre dédiée et s'arrête quand tu fermes la fenêtre.
+   Windows : Edge ou Chrome en mode application (sinon ton navigateur) ; relancer l'app rouvre la fenêtre.
+   macOS : fenêtre native (WebKit) de l'app « Agenda Copilot » ; Cmd+Tab ou un clic sur l'icône du Dock la ramène au premier plan.
 
 Données : `~/.agenda-copilot/agenda.db` (journal : `~/.agenda-copilot/app.log`).
 
