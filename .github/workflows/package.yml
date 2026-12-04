@@ -29,7 +29,7 @@ jobs:
         run: ./package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: agenda-copilot-${{ runner.os }}
+          name: braindump-${{ runner.os }}
           path: |
             dist/*.zip
             dist/*.dmg

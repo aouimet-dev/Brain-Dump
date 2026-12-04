@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Agenda Copilot - Launch Script
+# Brain Dump - Launch Script
 # Starts both Spring Boot backend (port 8080) and Vue.js frontend (port 5173)
 # ==============================================================================
 
@@ -11,7 +11,7 @@ BACKEND_DIR="$ROOT_DIR/backend"
 FRONTEND_DIR="$ROOT_DIR/frontend"
 
 echo "=================================================="
-echo "🚀 Starting Agenda Copilot (Local AI Chief of Staff)"
+echo "🚀 Starting Brain Dump"
 echo "=================================================="
 
 # Check for Ollama connectivity
@@ -26,7 +26,7 @@ fi
 # Cleanup child processes on exit
 cleanup() {
     echo ""
-    echo "🛑 Shutting down Agenda Copilot services..."
+    echo "🛑 Shutting down Brain Dump services..."
     if [ -n "$BACKEND_PID" ]; then
         kill "$BACKEND_PID" 2>/dev/null || true
     fi
@@ -66,10 +66,10 @@ FRONTEND_PID=$!
 
 echo ""
 echo "=================================================="
-echo "🎉 Agenda Copilot is now running!"
+echo "🎉 Brain Dump is now running!"
 echo "   - Dashboard UI: http://localhost:5173"
 echo "   - Backend API : http://localhost:8080"
-echo "   - SQLite DB   : ~/.agenda-copilot/agenda.db"
+echo "   - Données     : dossier standard de l'OS (BRAINDUMP_HOME pour le changer)"
 echo "=================================================="
 echo "Press Ctrl+C to stop all services."
 

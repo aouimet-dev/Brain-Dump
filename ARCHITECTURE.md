@@ -1,219 +1,153 @@
-# ARCHITECTURE.md — Agenda Copilot
+# ARCHITECTURE.md — Brain Dump
 
-> Référence pour tout agent/développeur qui reprend le projet. Décrit l'état **réel** du code.
+> Référence pour tout agent ou développeur qui reprend le projet. Décrit l'état **réel** du code.
 > À mettre à jour dans le même commit que tout changement d'architecture.
 
-## 1. Vue d'ensemble
+## 1. Le besoin
 
-Agent administratif local : l'utilisateur converse en langage naturel ; un LLM local (Ollama) **interprète** en
-**3 passes** (extraction des projets → une opération par projet → réponse streamée), le code **valide contre la base**
-de quel projet il s'agit, applique les changements (jamais de suppression/fusion sans confirmation) et un moteur
-déterministe décide de la prochaine tâche. Livré en application de bureau Windows/macOS via `jpackage`.
+Je gère beaucoup de choses en parallèle. Je vide ma tête en langage naturel, **en lot**, sans attendre ; l'app trie en
+tâches classées par **catégorie libre** et me propose **ma prochaine tâche** sans que j'aie à y réfléchir.
 
-## 2. Stack (volontairement minimale)
+Principe : **la BD se souvient, le modèle réfléchit, le code garde-fou.**
 
-| Couche | Technologie |
-|---|---|
-| Backend | Java 25, Spring Boot 4.2 (webmvc, data-jpa, validation). Pas de Lombok |
-| Persistance | SQLite (`sqlite-jdbc`) + `hibernate-community-dialects`, `ddl-auto: update` |
-| LLM | Spring AI 2.1.0 (`spring-ai-ollama`, BOM ; pas le starter : seul `agenda.ollama.*` configure). `LlmGateway` : `chat` = sortie JSON **contrainte par schéma** (`outputSchema`), temperature 0 ; `stream` = `Flux<Chunk(thinking, content)>`, temperature 0.3, `enableThinking()` ; aucune nouvelle tentative (`RetryTemplate` à 0) pour que le repli hors-ligne soit immédiat |
-| Frontend | Vue 3 (`<script setup>`), Vite 6, Tailwind 3, `lucide-vue-next` |
-| Bureau | `jpackage` (runtime embarqué) + `DesktopLauncher` (Windows : fenêtre Edge/Chrome `--app` ; macOS : lanceur Swift natif, fenêtre WebKit) |
-| Tests | JUnit 5, AssertJ, Mockito (`@MockitoBean LlmGateway`), MockMvc ; frontend : `node --test` |
+## 2. Deux vitesses
 
-Langue : UI, prompts, messages et logs en **français**. Code idiomatique Java 25 : records, interfaces scellées,
-`switch` à motifs (dont `case null`, motifs d'enregistrement), variables anonymes `_`, `List.getFirst/reversed`,
-`Stream.mapMulti`, `Math.clamp`.
+| | **Triage** (rapide) | **Réflexion** (profonde, en arrière-plan) |
+|---|---|---|
+| Quand | dès qu'un dump arrive ; tous les dumps en attente = 1 appel | file vide + `braindump.reflection-delay` (20 s) sans nouveau dump, `/next`, ou 3 s après Terminer / Reporter / Reprendre / Supprimer |
+| Modèle | rapide, temp 0, thinking coupé | modèle de réflexion, temp 0.2, thinking demandé |
+| Fait | crée / met à jour / termine des tâches, catégorise, marque les quick wins | condense les notes en résumés, choisit la prochaine tâche + pourquoi, 0 à 3 observations |
+| Prompt | `resources/prompts/triage.st` | `resources/prompts/reflection.st` |
+| Sortie | `dto/Triage` (schéma JSON écrit à la main) | `dto/Reflection` (idem) |
 
-## 3. Packages (`backend/src/main/java/com/agenda`)
+**Le chat n'entre jamais dans le contexte.** Les dumps servent à l'affichage ; le modèle ne voit que les tâches ouvertes
+(60 au plus, les plus pertinentes : échéance la plus proche puis les plus récentes). Le triage ajoute le brut dans
+`Task.notes` ; la réflexion le condense dans `Task.summary` et vide `notes` : la taille du prompt dépend du nombre de
+tâches, pas du temps d'utilisation.
+
+## 3. Packages (`backend/src/main/java/com/braindump`) — couches Spring classiques
 
 ```
-AgendaApplication            main : crée ~/.agenda-copilot, instance unique (desktop), démarre Spring
-config/      AppMode, AppModeHolder, RoutingDataSource, DataSourceConfig (2 bases), ClockConfig
-llm/         LlmGateway (Spring AI : chat + schéma, stream, choix du modèle), OllamaProperties (record), LlmUnavailableException
-topic/       Topic (entité, table topic_items), Note (journal, table signal_logs), enums, TopicService (boutons UI, merge)
-planning/    PriorityEngine (pur, score + raisons), DashboardService (next/queue/waiting/done/agenda)
-assistant/   L'agent — voir §5
-settings/    SettingsService/Controller : mode PRODUCTION/TEST_SANDBOX, démo, statut LLM
-web/         AgendaController (/api/dashboard, /api/topics/**)
-desktop/     DesktopLauncher (profil `desktop` uniquement)
+BraindumpApplication     main : AppPaths.init (dossier de données), instance unique (desktop), démarre Spring
+config/      AppPaths (dossier standard de l'OS), DataSourceConfig (vraie base / base de test, Routing + Mode),
+             AppConfig (Clock, worker = ScheduledExecutorService à 1 thread)
+desktop/     DesktopLauncher (profil desktop : démarre Ollama, fenêtre Edge/Chrome --app sous Windows)
+controller/  DumpController (/api/dumps, /api/reflect), TaskController (/api/dashboard, /api/tasks/**),
+             SettingsController (/api/settings/**)
+service/     DumpService (file + ordonnancement), TriageService, ReflectionService, TaskService (boutons, tableau de bord,
+             import de l'ancienne app), SettingsService (mode test), LlmService (modèles par rôle, appel à schéma, prompts)
+repository/  TaskRepository, DumpRepository, RecommendationRepository
+model/       Task, Dump, Recommendation (entités JPA)
+dto/         Triage, Reflection (sorties des modèles), Dashboard
 ```
+
+Stack : Java 25, Spring Boot 4.2 (webmvc, data-jpa, validation), Spring AI 2.1 (`spring-ai-starter-model-ollama`,
+`ChatClient`), SQLite (`sqlite-jdbc`, sans pool, WAL), Vue 3 + Vite + Tailwind.
 
 ## 4. Modèle de données
 
-- `Topic` (`topic_items`) : `title`, `aliases` (TEXT, un par ligne : noms appris), `currentSummary`, `nextStep`
-  (**prochaine action concrète**), `state` (`ACTIONABLE | WAITING_ON_OTHER | SNOOZED | DONE`), `waitingOn`, `wakeUpAt`,
-  `dueOn`, `priority` (`HIGH | NORMAL | LOW`), `estimatedEffort` (`QUICK_WIN | DEEP_WORK | UNKNOWN`), dates.
-  Les noms de colonnes historiques sont conservés (bases existantes migrées par `ddl-auto: update`).
-- `Note` (`signal_logs`) : ce que l'utilisateur a dit sur un projet (extrait propre au projet).
-- `ChatMessage` (`chat_messages`) : conversation ; `changes` (JSON des `Change`) et `pending` (JSON d'une `Clarification`).
+- `Task` (`tasks`) : `title`, `category`, `status` (`TODO | WAITING | DONE`), `quick`, `summary` (condensé), `notes`
+  (brut, `[AAAA-MM-JJ] …` par ligne), `dueOn`, `waitingOn`, `wakeUpAt`, `createdAt`, `updatedAt`, `completedAt`.
+  `WAITING` sans `waitingOn` = reportée. Les attentes échues redeviennent `TODO` (`TaskRepository.wakeDue`) en gardant
+  `waitingOn` (« de retour d'attente de Paul »).
+- `Dump` (`dumps`) : `content`, `status` (`PENDING → PROCESSING → DONE | FAILED`), `changes` (lisibles, un par ligne),
+  `attempts`, `error`.
+- `Recommendation` (`recommendations`) : `taskId`, `why`, `analysis`, `insights` (un par ligne), `model`. Le tableau de
+  bord affiche la dernière, si sa tâche est encore à faire.
 
-## 5. Pipeline de l'agent (`AssistantService`)
-
-Un message passe par 3 passes ; chacune a son prompt court et dédié, et réutilise le contexte commun de
-`PromptBuilder.context` (date, calendrier 21 j, PROJETS avec id/alias, projets nommés, PROCHAINE TÂCHE, PRIORITÉS,
-HORAIRE, conversation récente marquée « déjà traitée »). Les appels LLM se font **hors transaction**.
+## 5. Ordonnancement (`DumpService`, worker unique)
 
 ```
-Message → [Passe 1 : mentions] → TopicResolver → (ambigu ? question de clarification)
-       → [Passe 2 : 1 appel / projet → Operation] → (DELETE / MERGE_INTO ? confirmation)
-       → application en transaction → [Passe 3 : réponse streamée] → UI
+POST /api/dumps → Dump PENDING (202) → worker.drain()
+drain : tant qu'il y a des PENDING → lot (ids figés) → TriageService.triage(ids)
+        file vide → réflexion planifiée à +20 s (annulée et re-planifiée si un dump arrive)
+Ollama indisponible → le lot repasse PENDING, nouvel essai après braindump.retry-delay (60 s)
+Sortie illisible / inapplicable → tentative comptée ; 2ᵉ échec = FAILED (bouton « Réessayer »)
+Démarrage → PROCESSING interrompus remis PENDING, puis drain
 ```
 
-1. **Lecture** (tx) : projets ouverts + 10 derniers terminés, priorités, historique, question en suspens.
-   Une réponse tapée à une question en suspens (« big infra », « nouveau », « oui », « annule ») est tranchée **sans LLM**.
-2. **Passe 1 — extraction** (`Pass1PromptBuilder`, schéma `Extraction`) : `{question, mentions:[{mention, excerpt, suggestedTopicId, relation?}]}`.
-   Rôle unique : identifier **tous** les projets cités (y compris nouveaux) avec leur extrait propre. `relation`
-   (`MERGE_INTO:<nom>`) sert aux fusions. Les mentions du même projet sont fusionnées (extraits joints par « ; »).
-   `question=true` ou aucune mention → **repli** sur le prompt principal (`PromptBuilder.SYSTEM`, schéma `Interpretation`) ;
-   sa réponse libre tient lieu de texte pour une question pure (aucune modification).
-3. **Résolution** (`TopicResolver`, déterministe, voir plus bas) : projet existant / création / ambigu.
-4. **Passe 2 — opération par projet** (`Pass2PromptBuilder`, schéma `Operation`) : un appel LLM par projet **certain**
-   (existant ou nouveau) qui ne voit que sa fiche et son extrait (aucune contamination entre projets). Les mentions
-   douteuses n'ont pas d'opération : elles sont analysées après la réponse de l'utilisateur. Échec LLM → simple note.
-5. **Application** (tx, `execute` → `TopicUpdater.apply` + `Note`) ; alias appris si la mention était un nouveau nom.
-   Ambigu → `Clarification` (options : candidats + « Nouveau projet »), stockée dans le message (`pending`).
-   Plusieurs questions → une à la fois, les projets douteux d'abord, puis les confirmations.
-6. **Passe 3 — réponse** (`Pass3PromptBuilder`) : rédigée **après** application à partir des `Change` réellement
-   appliqués (« CHANGEMENTS APPLIQUÉS »), pas de ce que le modèle « croyait » faire. Seulement en mode streamé, et
-   seulement si le texte n'est pas une question/confirmation du code. Le message assistant n'est persisté qu'une fois complet.
-   **Hors-ligne** (passe 1 → `LlmUnavailableException`) : `OfflineInterpreter` (en-têtes « PROJET - … », noms de projets connus,
-   `Interpretation` converti en `Operation`) + texte fixe ; la passe 3 n'est pas tentée.
+Un dump arrivé pendant un triage passe au lot suivant, qui voit l'état déjà mis à jour. Un dump arrivé pendant une
+réflexion ne l'interrompt pas ; la réflexion n'écrase le résumé d'une tâche que si son `updatedAt` n'a pas changé
+depuis la lecture. Tout s'exécute sur un seul thread : jamais deux écritures en même temps.
+`DumpService.exclusive(action)` exécute une action pipeline à l'arrêt (changement de base) ; 409 si un triage ou une
+réflexion est en cours.
 
-### Opérations disponibles (`Operation`, passe 2)
+## 6. Garde-fous du code (ne pas retirer en modifiant un prompt)
 
-`kind` : `UPDATE`, `COMPLETE`, `POSTPONE`, `REOPEN`, `RENAME`, `DELETE`, `MERGE_INTO` (+ `mergeTarget`).
-Chaque champ modifiable (`title`, `summary`, `nextStep`, `state`, `waitingOn`, `wakeUpDate`, `dueDate`, `priority`,
-`effort`) est **tri-état** `{mode: UNCHANGED | SET | CLEAR, value}` : un `null` n'est jamais ambigu (absent/illisible =
-`UNCHANGED`). Les alias s'ajoutent / se retirent par `addAliases` / `removeAliases`. Aucun champ n'a été ajouté à `Topic`.
-`RENAME` pose le nouveau titre et garde l'ancien comme alias. `Change.Kind` : `CREATED, UPDATED, WAITING, POSTPONED,
-COMPLETED, REOPENED, RENAMED, CLEARED, ALIASED, MERGED, DELETED`.
+| Risque | Garde-fou (`TriageService` / `ReflectionService`) |
+|---|---|
+| UPDATE vers une tâche inconnue | devient CREATE (si titre) ; COMPLETE inconnu ignoré |
+| UPDATE rattaché à la mauvaise tâche (fréquent avec un 7B) | `related()` : la note doit partager un mot significatif avec la tâche (titre, résumé, notes, attente) ; sinon CREATE si le titre diffère, sinon « À revoir (non classé) » dans le fil du dump |
+| Date passée | ignorée |
+| Attente sans date de retour | demain 9 h |
+| Date de retour sans attente ni report explicite | ignorée (la tâche n'est pas immobilisée) |
+| Catégorie quasi identique (« admin. ») | forme existante reprise (sans accents ni casse) |
+| Résumé inventé | seules les tâches qui avaient des notes reçoivent un résumé |
+| `nextTaskId` invalide ou en attente | repli : échéance la plus proche, sinon la plus ancienne |
 
-### Confirmation (supprimer / fusionner)
+## 7. Modèles (`LlmService`)
 
-`DELETE` et `MERGE_INTO` ne sont **jamais** appliqués par `TopicUpdater` (il lève `IllegalArgumentException`) : ils
-deviennent une `DestructiveRequest` portée par `Clarification.requests`, avec options **Confirmer (0) / Annuler (1)**
-dans un message assistant (même mécanisme `pending` que la clarification). Confirmer exécute en transaction (l'existence
-de la source et de la cible est revérifiée) ; Annuler efface l'attente. Plusieurs demandes sont confirmées une à la fois.
-Fusion (`TopicService.merge`, `@Transactional`) : notes déplacées vers la cible, titre + alias de la source ajoutés comme alias
-(sans doublon de casse), source supprimée ; source = cible refusé (400) ; **fusion sans cible reconnue = non confirmable**
-(« dis-moi son nom », rien de modifié). Réponses tapées : `oui / confirme / ok / vas-y…` → Confirmer ; `non / annule /
-laisse tomber…` → Annuler (le « non » l'emporte) ; toute autre phrase = nouveau message (demande abandonnée).
+Un modèle par rôle : le premier installé de `braindump.models.triage` / `braindump.models.reflection`, ou celui imposé
+dans l'interface (mémorisé dans `settings.properties`). Réflexion sans modèle dédié → modèle de triage. `missing` liste
+les modèles conseillés absents (affichés avec la commande `ollama pull`). Statut d'Ollama mis en cache 10 s.
+Appel : `ChatClient` + `OllamaChatOptions.outputSchema` (JSON contraint), messages déjà rendus (pas de moteur de
+gabarit : le texte de l'utilisateur peut contenir des accolades). Un modèle qui refuse l'option thinking est rappelé
+sans, et mémorisé. Aucune nouvelle tentative HTTP (`spring.ai.retry.max-attempts: 1`) : `DumpService` gère les reprises.
 
-### Endpoints
+Leçons des essais réels avec `qwen2.5:7b` : les petits modèles **recopient les exemples** du prompt (ids, phrases) :
+exemples fictifs, sans id, placés avant les vraies données ; et ils rattachent volontiers une info à la mauvaise tâche
+(d'où `related()`). Toute modification de prompt se vérifie contre un vrai modèle (`docs/banc-essai.md`).
+
+## 8. Mode test et dossier de données
+
+- Dossier (`AppPaths`) : macOS `~/Library/Application Support/Brain Dump/`, Windows `%LOCALAPPDATA%\Brain Dump\`,
+  Linux `~/.local/share/brain-dump/` ; `BRAINDUMP_HOME` le remplace. Contient `braindump.db`, `braindump-test.db`,
+  `logs/`, `settings.properties`, `window/`.
+- Mode test : `VACUUM INTO` copie la vraie base dans la base de test, puis le `Routing` y aiguille toutes les connexions.
+  Rien n'est écrit dans la vraie base tant qu'on y est. « Refaire la copie » recopie ; « Quitter » revient à la vraie base.
+  Toujours REAL au démarrage.
+- Premier démarrage (la base réelle n'existait pas) : les projets ouverts de `~/.agenda-copilot/agenda.db` (ancienne
+  app) sont importés en tâches, base d'origine ouverte en lecture seule (`ATTACH … ?mode=ro`).
+
+## 9. API
 
 | Endpoint | Rôle |
 |---|---|
-| `GET /api/assistant/messages` | historique |
-| `POST /api/assistant/messages {content}` | non streamé : passes 1-2 + application, texte du code (jamais de passe 3) |
-| `POST /api/assistant/messages/stream {content}` | **SSE** (voir ci-dessous) |
-| `POST /api/assistant/messages/{id}/clarify {option}` | bouton : projet choisi, ou Confirmer / Annuler ; option invalide → 400, plus d'attente → 409 |
+| `POST /api/dumps {content}` | 202, mis en file |
+| `GET /api/dumps?limit=50` | fil des dumps |
+| `POST /api/dumps/{id}/retry` | remet un dump FAILED en file |
+| `POST /api/reflect` | réflexion immédiate |
+| `GET /api/dashboard` | `{next:{task,why,analysis,model,at}, insights, quickWins, todo, waiting, done, agenda, categories, status}` |
+| `PATCH /api/tasks/{id}/done · /snooze {days} · /reopen`, `PATCH /api/tasks/{id} {title,category,dueOn,quick}`, `DELETE` | actions manuelles |
+| `GET/PUT /api/settings/mode {mode: REAL\|TEST}`, `POST /api/settings/test/reset` | mode test |
+| `GET /api/settings/llm`, `PUT /api/settings/llm/{triage\|reflection} {model}` | modèles |
 
-### Streaming SSE (`AssistantController` → `AssistantStreamer`)
+`status` = `{ollama, triageModel, reflectionModel, missing, installed, pending, processing, reflecting, reflectionAt,
+nextRetryAt, lastError, mode, testCopiedAt}` : c'est la barre d'état de l'interface.
 
-`text/event-stream;charset=UTF-8`, `fetch` + `ReadableStream` côté front (un `EventSource` ne fait pas de POST). Chaque
-événement : `event: <nom>\ndata: <JSON sur une ligne>\n\n`. Ordre garanti : `step`* → (`thinking`* → `token`*) → `done` | `error`.
+## 10. Frontend (`frontend/src`)
 
-| Événement | `data` | Sens |
-|---|---|---|
-| `step` | `{"text"}` | progression lisible (« Je cherche les projets… », « Analyse de « X »… », « J'applique les changements… », « Je rédige la réponse… ») |
-| `thinking` | `{"text"}` | fragment de réflexion à concaténer ; facultatif (modèle sans thinking) ; **jamais persisté** |
-| `token` | `{"text"}` | fragment de réponse à concaténer. Question du code, réponse tapée, hors-ligne ou échec de la passe 3 : texte du code en **un seul** `token` |
-| `done` | `{messages, dashboard}` | `AssistantTurn` final avec les messages **persistés** (`changes`, `options`) : **fait foi**, remplace le texte accumulé |
-| `error` | `{"message"}` | échec inattendu (base, bug) ; un LLM indisponible n'en est pas un (repli → `done`) |
+`App.vue` (barre d'état, rafraîchissement toutes les 2 s quand le pipeline travaille, 30 s sinon ; commandes),
+`DumpPanel` (zone toujours active, autocomplétion des commandes `/next /test /reset /aide`, fil des dumps),
+`AdvisoryHero` (prochaine tâche, pourquoi, réflexion repliable, observations), `TaskList` (Quick wins, Ensuite),
+`AgendaList`, `WaitingList`, `TaskDirectory` (par catégorie), `TaskDrawer`. Pas de `confirm()/alert()` (WKWebView).
 
-Implémentation : `AssistantService.stream(content, Consumer<AssistantEvent>)` et `send` partagent `converse(...)` (consommateur nul
-pour `send`). Traitement sur un **thread virtuel** ; `SseEmitter` (délai global 10 min) ; `LlmGateway.stream` consomme le `Flux` par
-`blockLast()`. Le thinking est demandé (`enableThinking`) ; si Ollama refuse (400 « … does not support thinking »), la requête est relancée
-sans thinking et le modèle est mémorisé jusqu'au redémarrage. Déconnexion : détectée à la prochaine écriture
-(`StreamAbortedException`, annule la génération) ; avant l'application rien n'est modifié, après elle le message assistant est enregistré
-avec le texte du code. Échec/silence du modèle pendant la passe 3 → texte du code (les changements restent appliqués).
+## 11. Bureau et packaging
 
-Frontend : `api.js` (`streamPost` + `createSseParser`, testé par `frontend/test/sse.test.mjs`) ; `App.vue` garde un message assistant « en cours »
-(`live` : étapes, réflexion, texte) ; `AssistantPanel.vue` affiche les étapes, un bloc « Réflexion » repliable (replié par défaut, absent sans thinking)
-et le texte incrémental ; au `done`, les messages persistés remplacent le message en cours. Les boutons (projet, Confirmer / Annuler) passent par
-`/clarify`. Le proxy de dev Vite (`vite.config.js`) pose `no-cache` / `X-Accel-Buffering: no` sur les flux SSE.
+`package.sh` (macOS) / `package.ps1` (Windows) : Vite → `mvnw package` (tests) → `jpackage`. Sur macOS,
+`packaging/macos/BrainDumpLauncher.swift` remplace l'exécutable jpackage (identité Dock `com.braindump.app`, fenêtre
+WKWebView, lance le JVM avec `-Dbraindump.window=native`, journal dans `…/Brain Dump/logs/app.log`).
+`.github/workflows/package.yml` construit les deux sur un tag `v*` (jpackage ne compile pas en croisé).
 
-`TopicResolver` (déterministe ; la base fait foi, le LLM ne fait que proposer) :
-1. correspondance lexicale nette (≥ 0,85, sans rival proche ; exact l'emporte) → projet existant ;
-2. id proposé par le LLM et mention compatible (≥ 0,6) ou absente → projet existant ;
-3. candidats plausibles (ou id du LLM contredit par la mention) → **question** ;
-4. aucun nom compris → question parmi les projets récents ;
-5. sinon → **création**.
-`Names.similarity` : accents/casse/ponctuation ignorés, mots vides retirés (« le projet »), inclusion de mots, Levenshtein.
-
-`TopicUpdater` (pur, testé) : applique `SET` / `CLEAR` par champ avec validation et cohérence état ↔ attente ↔ réveil ;
-attente sans date → retour dans 3 jours à 9 h ; dates passées ignorées ; « attend moi » → à faire ; « plus d'attente » d'un
-projet en attente → à faire ; nouvelle info (pas de simples métadonnées) sur un projet terminé → rouvert ; COMPLETE sur un projet
-déjà terminé ignoré ; valeurs illisibles du modèle ignorées (`Enums.parse`). Le détail lisible va dans `Change.detail`.
-
-## 6. Règles du LLM (ne pas affaiblir)
-
-1. **Isolation** : une opération par projet (passe 2 : un appel par projet, avec seulement sa fiche et son extrait) ; jamais de fuite d'info/personne/date entre projets ; aucun projet non mentionné modifié.
-2. **Anti-hallucination** : seulement les faits fournis ; `UNCHANGED` / `null` si incertain ; sigles non développés.
-3. COMPLETE = projet entier fini ; une question ne modifie rien ; la prochaine tâche = n° 1 de PRIORITÉS.
-4. Passes 1-2 : `temperature 0`, sortie contrainte par `Extraction.SCHEMA` / `Operation.SCHEMA` ; passe 3 : texte libre (0.3), basée uniquement sur les changements appliqués.
-5. **Défense en profondeur côté code** : `TopicResolver`, déduplication par projet, `TopicUpdater` (validation), **confirmation obligatoire** de DELETE/MERGE_INTO — ne pas les retirer en modifiant le prompt.
-6. **Isolation par base** : le prompt n'est construit qu'à partir de la base active.
-
-Petits modèles (7B) : les exemples du prompt et la conversation marquée « déjà traitée » sont essentiels
-(sans eux le modèle rejoue l'historique). Tester toute modification du prompt contre un vrai modèle.
-
-## 7. Priorités (`PriorityEngine`, pur)
-
-Score des projets `ACTIONABLE` : priorité (HIGH 30 / NORMAL 15), échéance (retard 50, aujourd'hui 40, demain 30, ≤3 j 20, ≤7 j 10),
-retour d'attente < 48 h (10), QUICK_WIN (8), DEEP_WORK le matin (6), jours sans mise à jour (2/j, max 14).
-Chaque point a sa raison (affichée par « Pourquoi ? »). `DashboardService` réveille les projets dont `wakeUpAt` est passé.
-
-## 8. Modes PRODUCTION / TEST_SANDBOX
-
-`RoutingDataSource` aiguille chaque connexion selon `AppModeHolder` (en mémoire, PRODUCTION au démarrage).
-Sandbox : `~/.agenda-copilot/agenda-sandbox.db`, schéma (re)créé à la bascule si `chat_messages` manque, données `DEMO-*`.
-Reset/seed : **409 hors sandbox** (`requireSandbox()`).
-
-## 9. Bureau et packaging
-
-- `package.ps1` (Windows) / `package.sh` (macOS) : build Vite → `mvnw package` (tests) → `jpackage --type app-image`
-  (+ zip ; `.dmg` sur macOS ; installateur `.exe` avec `-Installer` si WiX). jpackage ne compile pas en croisé :
-  `.github/workflows/package.yml` construit les deux plateformes.
-- Le lanceur passe `-Dspring.profiles.active=desktop` → `application-desktop.yml` (`agenda.desktop=true`, log dans `~/.agenda-copilot/app.log`).
-- `DesktopLauncher` : démarre `ollama serve` s'il ne répond pas ; ouvre Edge/Chrome `--app` avec un profil dédié
-  (`~/.agenda-copilot/window`) ; **fermer la fenêtre arrête l'application** ; instance unique (2ᵉ lancement = rouvre la fenêtre).
-- **macOS** : `package.sh` remplace l'exécutable généré par jpackage par `packaging/macos/AgendaLauncher.swift`
-  (`swiftc`, signature ad hoc, `--jlink-options` sans `--strip-native-commands` pour garder `bin/java`). Ce processus Cocoa
-  porte l'identité `com.agenda.copilot` (Dock, Cmd+Tab), affiche `http://localhost:8080` dans une `NSWindow` + `WKWebView` et lance
-  le JVM embarqué avec les options du `.cfg` + `-Dagenda.window=native`. Dans ce mode `DesktopLauncher` ne démarre que
-  Ollama (pas de Chrome, pas d'arrêt sur fermeture de fenêtre) ; clic Dock / Cmd+Tab / relance = comportement AppKit
-  (la fenêtre existante revient au premier plan, pas de 2ᵉ instance). Fermer la fenêtre ou quitter envoie SIGTERM au JVM (arrêt gracieux).
-- Icônes : `packaging/icons/` (`.ico`, `.icns`, `.png`).
-
-## 10. Configuration (`application.yml`)
-
-`AGENDA_PORT` (8080), `AGENDA_DB_PATH`, `AGENDA_SANDBOX_DB_PATH`, `OLLAMA_HOST`, `AGENDA_OLLAMA_MODEL`
-(vide = premier installé de `agenda.ollama.preferred` : 14b → 7–8b → 3–4b). Propriétés `agenda.ollama.*` (`OllamaProperties`) :
-`base-url`, `model`, `preferred`, `timeout` (120 s : lecture HTTP, et silence maximal pendant le streaming), `num-ctx` (8192), `keep-alive` (1 h).
-Pas d'autoconfiguration Spring AI (`spring.ai.ollama.*` est sans effet).
-
-## 11. Tests et règles
+## 12. Tests
 
 ```bash
-cd backend && JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home mvn test   # ou ./mvnw test
-cd frontend && npm test            # analyseur SSE (node --test)
+cd backend && ./mvnw test     # JDK 25 obligatoire
+cd frontend && npm test       # commandes et état du pipeline
 ```
-- **JDK 25 obligatoire** pour `mvn test` (sur macOS le `java` par défaut peut être plus ancien : fixer `JAVA_HOME` comme ci-dessus).
-- Bases de test : `target/test-agenda*.db` (jamais `~/.agenda-copilot/`). Nettoyer les tables dans `@BeforeEach`.
-- `LlmGateway` simulé (`@MockitoBean`), sauf `ApplicationTest` (vrai client vers un port fermé : vérifie le câblage).
-- Logique métier en classes pures testées sans Spring : `NamesTest`, `TopicResolverTest`, `TopicUpdaterTest`, `PriorityEngineTest`,
-  `OfflineInterpreterTest`, `LlmGatewayTest` (faux serveur Ollama NDJSON : options, thinking, repli sans thinking) ;
-  parcours complet : `AssistantServiceTest` (passes 1-2, confirmations) ; streaming : `AssistantStreamingTest` (ordre des événements),
-  `AssistantStreamControllerTest` (format SSE réel, MockMvc asynchrone).
-- Le thinking réel et la qualité des prompts ne sont **pas** couverts par les tests : à vérifier à la main contre un vrai Ollama.
-- Les tests qui changent de mode reviennent en PRODUCTION dans `@AfterEach`.
-
-## 12. Checklist pour un futur agent
-
-1. Lire ce fichier, puis `AssistantService`, `TopicResolver`, `Pass1/2/3PromptBuilder`, `Operation`, `TopicUpdater`.
-2. Ne jamais écrire dans `~/.agenda-copilot/agenda.db` depuis un test ou un script.
-3. Frontend : pas de `confirm()/alert()` ; jetons de couleur Tailwind (`bg-surface`, `text-ink`, `text-muted`, `border-line`, `text-accent`…) définis dans `style.css` ; une seule couleur d'accent.
-4. `backend/src/main/resources/static/` est généré par Vite (ignoré par git).
-5. Mettre à jour README.md et ce fichier à chaque changement d'architecture.
+- Bases de test dans `target/`, ancienne base pointée vers un fichier absent (`src/test/resources/application.properties`).
+- `PipelineTest` (`@MockitoSpyBean LlmService`) : lots, réflexion unique après un lot, garde-fous, Ollama indisponible,
+  sortie illisible → FAILED → Réessayer. `ApiTest` : contrats HTTP, mode test par copie. `TaskServiceTest` : import de
+  l'ancienne app, `related()`, catégories. `ApplicationTest` : vrai client vers un port fermé (échec rapide).
+- `Await.exclusive` remet le pipeline au repos entre les tests (le worker est partagé par le contexte Spring).
+- La qualité du jugement des modèles n'est pas testée automatiquement : voir `docs/banc-essai.md`.

@@ -1,21 +1,21 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { MoreHorizontal, X } from 'lucide-vue-next'
-import { api, streamPost } from './api.js'
+import { api, parseCommand, isBusy, COMMANDS } from './api.js'
 
-import AssistantPanel from './components/AssistantPanel.vue'
+import DumpPanel from './components/DumpPanel.vue'
 import AdvisoryHero from './components/AdvisoryHero.vue'
-import ActionableList from './components/ActionableList.vue'
+import TaskList from './components/TaskList.vue'
 import AgendaList from './components/AgendaList.vue'
 import WaitingList from './components/WaitingList.vue'
-import ProjectDetailDrawer from './components/ProjectDetailDrawer.vue'
-import ProjectDirectory from './components/ProjectDirectory.vue'
+import TaskDrawer from './components/TaskDrawer.vue'
+import TaskDirectory from './components/TaskDirectory.vue'
 
 // ---- Thème (clair / sombre ; sans choix enregistré, on suit le système)
 const storedTheme = () => {
   try {
-    const t = localStorage.getItem('agenda_theme')
-    if (t) return t === 'light' || t === 'theme-light' ? 'light' : 'dark'
+    const t = localStorage.getItem('braindump_theme') || localStorage.getItem('agenda_theme')
+    if (t) return t.includes('light') ? 'light' : 'dark'
   } catch { /* stockage indisponible */ }
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 }
@@ -26,194 +26,185 @@ const applyTheme = () => {
 }
 const toggleTheme = () => {
   theme.value = theme.value === 'light' ? 'dark' : 'light'
-  try { localStorage.setItem('agenda_theme', theme.value) } catch { /* ignoré */ }
+  try { localStorage.setItem('braindump_theme', theme.value) } catch { /* ignoré */ }
   applyTheme()
   showMenu.value = false
 }
 
 // ---- État
-const dashboard = ref({ next: null, queue: [], waiting: [], done: [], agenda: [] })
-const messages = ref([])
-const thinking = ref(false) // occupé : envoi bloqué
-const live = ref(null) // message assistant en cours de streaming : { steps, thinking, content }
+const dashboard = ref({ next: null, insights: [], quickWins: [], todo: [], waiting: [], done: [], agenda: [], categories: [], status: null })
+const dumps = ref([])
 const llm = ref(null)
-const mode = ref('PRODUCTION')
 const modeBusy = ref(false)
-const isSandbox = computed(() => mode.value === 'TEST_SANDBOX')
 const showMenu = ref(false)
+const showStatus = ref(false)
 const showDirectory = ref(false)
-const selectedTopicId = ref(null)
+const selectedTaskId = ref(null)
 const notification = ref(null)
-const assistantPanel = ref(null)
+const dumpPanel = ref(null)
+const now = ref(Date.now())
 
-const allTopics = computed(() => [
-  ...(dashboard.value.next ? [dashboard.value.next.topic] : []),
-  ...dashboard.value.queue.map(r => r.topic),
-  ...dashboard.value.waiting,
-  ...dashboard.value.done
-])
-const selectedTopic = computed(() => allTopics.value.find(t => t.id === selectedTopicId.value) || null)
+const status = computed(() => dashboard.value.status)
+const isTest = computed(() => status.value?.mode === 'TEST')
+const busy = computed(() => isBusy(status.value))
+
+const allTasks = computed(() => {
+  const d = dashboard.value
+  return [...(d.next ? [d.next.task] : []), ...d.quickWins, ...d.todo, ...d.waiting, ...d.done]
+})
+const openCount = computed(() => allTasks.value.filter(t => t.status !== 'DONE').length)
+const selectedTask = computed(() => allTasks.value.find(t => t.id === selectedTaskId.value) || null)
+
+const seconds = (iso) => Math.max(0, Math.round((new Date(iso).getTime() - now.value) / 1000))
+const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`
+
+// Une seule ligne, la plus importante d'abord.
+const statusLine = computed(() => {
+  const s = status.value
+  if (!s) return { text: 'Connexion…', tone: 'muted' }
+  if (!s.ollama) {
+    const queued = s.pending ? ` : ${plural(s.pending, 'dump')} en attente` : ''
+    const retry = s.nextRetryAt ? `, nouvel essai dans ${seconds(s.nextRetryAt)} s` : ''
+    return { text: `Ollama ne répond pas${queued}${retry}`, tone: 'danger' }
+  }
+  if (s.processing) return { text: `Tri de ${plural(s.processing, 'dump')}…`, tone: 'busy' }
+  if (s.pending) return { text: `${plural(s.pending, 'dump')} en file…`, tone: 'busy' }
+  if (s.reflecting) return { text: 'Réflexion en cours…', tone: 'busy' }
+  if (s.reflectionAt) return { text: `Réflexion dans ${seconds(s.reflectionAt)} s`, tone: 'busy' }
+  if (s.lastError) return { text: `Problème : ${s.lastError}`, tone: 'danger' }
+  if (s.missing?.length) {
+    return { text: `Modèle absent : lance « ollama pull ${s.missing[0]} » (en attendant : ${s.reflectionModel || 'aucun'})`, tone: 'warn' }
+  }
+  return { text: `Prêt · triage ${s.triageModel} · réflexion ${s.reflectionModel}`, tone: 'ok' }
+})
+const dotClass = computed(() => ({
+  ok: 'bg-emerald-500', busy: 'bg-accent animate-pulse', warn: 'bg-amber-500', danger: 'bg-danger', muted: 'bg-faint'
+})[statusLine.value.tone])
 
 let notificationTimer
 const notify = (msg, type = 'success') => {
   notification.value = { msg, type }
   clearTimeout(notificationTimer)
-  notificationTimer = setTimeout(() => { notification.value = null }, 4500)
+  notificationTimer = setTimeout(() => { notification.value = null }, 5000)
 }
 
-// Enveloppe commune : toute erreur réseau devient une notification
+// Enveloppe commune : toute erreur devient une notification lisible.
 const attempt = async (fn, errorMsg = 'Impossible de joindre le serveur.') => {
   try {
     return await fn()
   } catch (e) {
     console.error(e)
-    notify(errorMsg, 'error')
+    notify(e.status === 409 ? (e.message || 'Occupé : réessaie dans un instant.') : errorMsg, 'error')
   }
 }
 
-const loadDashboard = () => attempt(async () => { dashboard.value = await api.get('/api/dashboard') })
-const loadMessages = () => attempt(async () => { messages.value = await api.get('/api/assistant/messages?limit=60') })
-const loadLlm = async () => { try { llm.value = await api.get('/api/settings/llm') } catch { llm.value = { available: false } } }
+const refresh = () => attempt(async () => {
+  const [d, list] = await Promise.all([api.get('/api/dashboard'), api.get('/api/dumps?limit=50')])
+  dashboard.value = d
+  dumps.value = list
+})
+const loadLlm = async () => { try { llm.value = await api.get('/api/settings/llm') } catch { llm.value = null } }
 
-const applyTurn = (turn) => {
-  messages.value.push(...turn.messages)
-  dashboard.value = turn.dashboard
-}
-
-// ---- Conversation
-// Envoi en flux (SSE) : étapes, réflexion et réponse arrivent dans `live` ; `done` fait foi.
-const send = async (content) => {
-  if (thinking.value) return
-  const now = () => new Date().toISOString()
-  const pendingUser = { id: `tmp-${Date.now()}`, role: 'USER', content, changes: [], options: [], createdAt: now() }
-  messages.value.push(pendingUser)
-  thinking.value = true
-  live.value = { steps: [], thinking: '', content: '' }
-
-  let turn = null
-  let failure = null
-  let received = false // le serveur a répondu : le message est peut-être déjà enregistré
-  const onEvent = (fn) => (data) => { received = true; fn(data) }
-  try {
-    const result = await streamPost('/api/assistant/messages/stream', { content }, {
-      step: onEvent(d => live.value.steps.push(d.text)),
-      thinking: onEvent(d => { live.value.thinking += d.text }),
-      token: onEvent(d => { live.value.content += d.text }),
-      done: onEvent(d => { turn = d }),
-      error: onEvent(d => { failure = d?.message ? `Une erreur est survenue : ${d.message}` : "Une erreur est survenue pendant le traitement de ton message." })
-    })
-    if (!turn && !failure && !result.done) failure = 'La connexion a été coupée avant la fin de la réponse.'
-  } catch (e) {
-    console.error(e)
-    failure = e.status === 400
-      ? 'Ton message est vide ou trop long (10 000 caractères maximum).'
-      : "Ton message n'a pas pu être traité. Réessaie."
-  }
-
-  live.value = null
-  if (turn) {
-    messages.value = messages.value.filter(m => m.id !== pendingUser.id)
-    applyTurn(turn)
-  } else {
-    // Des changements ont pu être appliqués avant l'échec : on recharge l'historique et le plan.
-    if (received) await Promise.all([loadMessages(), loadDashboard()])
-    messages.value.push({ id: `err-${Date.now()}`, role: 'ASSISTANT', content: failure, error: true, changes: [], options: [], createdAt: now() })
-    notify(failure, 'error')
-  }
-  thinking.value = false
-  assistantPanel.value?.focus()
-  loadLlm()
-}
-
-const choose = async (messageId, option) => {
-  thinking.value = true
+// ---- Dumps et commandes
+const submit = async (text) => {
+  const parsed = parseCommand(text)
+  if (parsed?.unknown) return notify(`Commande inconnue : ${parsed.unknown}. Tape /aide.`, 'error')
+  if (parsed?.command === '/next') return reflect()
+  if (parsed?.command === '/test') return toggleMode()
+  if (parsed?.command === '/reset') return isTest.value ? resetTest() : notify('/reset ne sert qu\'en mode test.', 'error')
+  if (parsed?.command === '/aide') return notify(COMMANDS.map(c => `${c.name} : ${c.help}`).join(' · '))
   await attempt(async () => {
-    const turn = await api.post(`/api/assistant/messages/${messageId}/clarify`, { option })
-    const question = messages.value.find(m => m.id === messageId)
-    if (question) question.options = []
-    applyTurn(turn)
-  })
-  thinking.value = false
+    const dump = await api.post('/api/dumps', { content: text })
+    dumps.value = [dump, ...dumps.value]
+    await refresh()
+  }, "Ton dump n'a pas pu être enregistré. Réessaie.")
 }
-
-// ---- Actions directes
-const complete = (id) => attempt(async () => { await api.patch(`/api/topics/${id}/done`); await loadDashboard(); notify('Terminé.') })
-const snooze = (id, days = 1) => attempt(async () => {
-  await api.patch(`/api/topics/${id}/snooze`, { days })
-  await loadDashboard()
-  notify(days === 1 ? 'Reporté à demain.' : `Reporté de ${days} jours.`)
-})
-const reactivate = (id) => attempt(async () => {
-  await api.patch(`/api/topics/${id}`, { state: 'ACTIONABLE' })
-  await loadDashboard()
-  notify('Remis dans « Ensuite ».')
-})
-const remove = (id) => attempt(async () => {
-  await api.del(`/api/topics/${id}`)
-  if (selectedTopicId.value === id) selectedTopicId.value = null
-  await loadDashboard()
-  notify('Projet supprimé.')
+const retry = (id) => attempt(async () => { await api.post(`/api/dumps/${id}/retry`); await refresh() })
+const reflect = () => attempt(async () => {
+  await api.post('/api/reflect')
+  await refresh()
+  notify('Je réfléchis à ta prochaine tâche…')
 })
 
-const openTopic = (id) => {
+// ---- Actions directes (le serveur relance une réflexion de lui-même)
+const act = (fn, msg) => attempt(async () => { await fn(); await refresh(); if (msg) notify(msg) })
+const complete = (id) => act(() => api.patch(`/api/tasks/${id}/done`), 'Terminé.')
+const snooze = (id, days = 1) => act(() => api.patch(`/api/tasks/${id}/snooze`, { days }), days === 1 ? 'Reporté à demain.' : `Reporté de ${days} jours.`)
+const reopen = (id) => act(() => api.patch(`/api/tasks/${id}/reopen`), 'Remis à faire.')
+const update = (id, patch) => act(() => api.patch(`/api/tasks/${id}`, patch), 'Enregistré.')
+const remove = (id) => act(async () => {
+  await api.del(`/api/tasks/${id}`)
+  if (selectedTaskId.value === id) selectedTaskId.value = null
+}, 'Tâche supprimée.')
+
+const openTask = (id) => {
   if (!id) return
   showDirectory.value = false
-  selectedTopicId.value = id
+  selectedTaskId.value = id
 }
 const closeOverlays = () => {
-  selectedTopicId.value = null
+  selectedTaskId.value = null
   showDirectory.value = false
   showMenu.value = false
+  showStatus.value = false
 }
 
-// ---- Mode test (sandbox). Pas de confirm() : la fenêtre native ne l'implémente pas partout.
+// ---- Mode test : copie de la vraie base. Pas de confirm() : la fenêtre native ne l'implémente pas partout.
 const toggleMode = async () => {
   showMenu.value = false
   modeBusy.value = true
   await attempt(async () => {
-    mode.value = (await api.put('/api/settings/mode', { mode: isSandbox.value ? 'PRODUCTION' : 'TEST_SANDBOX' })).mode
+    await api.put('/api/settings/mode', { mode: isTest.value ? 'REAL' : 'TEST' })
     closeOverlays()
-    await Promise.all([loadDashboard(), loadMessages()])
-    notify(isSandbox.value ? 'Mode test : base de démonstration isolée.' : 'Retour à tes vraies données.')
+    await refresh()
+    notify(isTest.value ? 'Mode test : tu travailles sur une copie de ta base.' : 'Retour à ta vraie base.')
   }, 'Impossible de changer de mode.')
   modeBusy.value = false
 }
-const resetDemo = async () => {
+const resetTest = async () => {
   modeBusy.value = true
   await attempt(async () => {
-    await api.post('/api/settings/sandbox/seed')
+    await api.post('/api/settings/test/reset')
     closeOverlays()
-    await Promise.all([loadDashboard(), loadMessages()])
-    notify('Démo réinitialisée.')
+    await refresh()
+    notify('Copie refaite à partir de ta vraie base.')
   }, 'Échec de la réinitialisation.')
   modeBusy.value = false
 }
 
-const changeModel = async (model) => {
-  await attempt(async () => {
-    llm.value = await api.put('/api/settings/llm/model', { model })
-    notify(`Modèle changé : ${llm.value.model || model}`)
-  }, 'Impossible de changer de modèle.')
-}
+const chooseModel = (role, model) => attempt(async () => {
+  llm.value = await api.put(`/api/settings/llm/${role}`, { model })
+  await refresh()
+  notify(model ? `Modèle de ${role === 'triage' ? 'triage' : 'réflexion'} : ${model}` : 'Choix automatique du modèle.')
+}, 'Impossible de changer de modèle.')
 
-// ---- Cycle de vie
+// ---- Cycle de vie : rafraîchi toutes les 2 s quand le pipeline travaille, sinon toutes les 30 s.
 const onKeydown = (e) => { if (e.key === 'Escape') closeOverlays() }
-const closeMenu = () => { showMenu.value = false }
-let refreshTimer
+const closeMenus = () => { showMenu.value = false; showStatus.value = false }
+let timer
+const tick = async () => {
+  now.value = Date.now()
+  const elapsed = Date.now() - lastRefresh
+  if (busy.value || elapsed > 30_000) {
+    lastRefresh = Date.now()
+    await refresh()
+  }
+  timer = setTimeout(tick, busy.value ? 2_000 : 1_000)
+}
+let lastRefresh = 0
 
 onMounted(async () => {
   applyTheme()
   window.addEventListener('keydown', onKeydown)
-  window.addEventListener('click', closeMenu)
-  await attempt(async () => { mode.value = (await api.get('/api/settings/mode')).mode })
-  await Promise.all([loadDashboard(), loadMessages(), loadLlm()])
-  // Les projets en attente reviennent d'eux-mêmes à leur date de réveil.
-  refreshTimer = setInterval(() => { if (!thinking.value) loadDashboard() }, 60_000)
+  window.addEventListener('click', closeMenus)
+  await Promise.all([refresh(), loadLlm()])
+  lastRefresh = Date.now()
+  timer = setTimeout(tick, 1_000)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
-  window.removeEventListener('click', closeMenu)
-  clearInterval(refreshTimer)
+  window.removeEventListener('click', closeMenus)
+  clearTimeout(timer)
   clearTimeout(notificationTimer)
 })
 </script>
@@ -221,81 +212,100 @@ onUnmounted(() => {
 <template>
   <div class="flex h-screen flex-col bg-app text-ink">
     <header class="shrink-0 border-b border-line bg-app select-none">
-      <div class="flex h-14 items-center justify-between px-5">
-        <h1 class="text-[16px] font-semibold">Agenda Copilot</h1>
-        <nav class="window-no-drag flex items-center gap-1 text-sm">
+      <div class="flex h-14 items-center justify-between gap-4 px-5">
+        <h1 class="shrink-0 text-[16px] font-semibold">Brain Dump</h1>
+
+        <!-- Barre d'état : toujours visible ; un clic montre les modèles -->
+        <div class="relative min-w-0 flex-1">
+          <button
+            class="flex max-w-full items-center gap-2 rounded px-2 py-1 text-[13px] text-muted hover:bg-sunken hover:text-ink"
+            :aria-expanded="showStatus"
+            @click.stop="showStatus = !showStatus; showMenu = false; loadLlm()"
+          >
+            <span class="inline-block h-2 w-2 shrink-0 rounded-full" :class="dotClass"></span>
+            <span class="truncate" :class="statusLine.tone === 'danger' ? 'text-danger' : ''">{{ statusLine.text }}</span>
+          </button>
+          <div v-if="showStatus" class="absolute left-0 z-50 mt-1 w-80 rounded-md border border-line bg-surface p-4 text-[13px]" @click.stop>
+            <p class="font-semibold text-ink">Ollama {{ status?.ollama ? 'prêt' : 'injoignable' }}</p>
+            <p v-if="status?.lastError" class="mt-1 text-danger">{{ status.lastError }}</p>
+            <template v-for="role in ['triage', 'reflection']" :key="role">
+              <label class="mt-3 block text-[11px] font-semibold uppercase tracking-wider text-faint" :for="`model-${role}`">
+                {{ role === 'triage' ? 'Triage (rapide)' : 'Réflexion (profonde)' }}
+              </label>
+              <select
+                :id="`model-${role}`"
+                class="mt-1 w-full rounded border border-line bg-app px-2 py-1 text-ink"
+                :value="''"
+                @change="chooseModel(role, $event.target.value)"
+              >
+                <option value="">Automatique ({{ role === 'triage' ? status?.triageModel : status?.reflectionModel }})</option>
+                <option v-for="m in llm?.installed || []" :key="m" :value="m">{{ m }}</option>
+              </select>
+            </template>
+            <p v-if="status?.missing?.length" class="mt-3 text-muted">
+              Conseillé, non installé : <span v-for="m in status.missing" :key="m" class="font-mono">ollama pull {{ m }} </span>
+            </p>
+          </div>
+        </div>
+
+        <nav class="window-no-drag flex shrink-0 items-center gap-1 text-sm">
           <button class="rounded px-3 py-1.5 text-muted transition hover:bg-sunken hover:text-ink" @click="showDirectory = true">
-            Projets <span class="text-faint">{{ allTopics.length }}</span>
+            Tâches <span class="text-faint">{{ openCount }}</span>
           </button>
           <div class="relative">
             <button
               class="rounded p-1.5 text-muted transition hover:bg-sunken hover:text-ink"
               aria-label="Plus d'options"
               :aria-expanded="showMenu"
-              @click.stop="showMenu = !showMenu"
+              @click.stop="showMenu = !showMenu; showStatus = false"
             >
               <MoreHorizontal class="h-5 w-5" />
             </button>
-            <div v-if="showMenu" class="absolute right-0 z-50 mt-1 w-56 rounded-md border border-line bg-surface py-1 text-[14px]" @click.stop>
-              <button class="block w-full px-4 py-2 text-left hover:bg-sunken" @click="loadDashboard(); showMenu = false">Actualiser</button>
-              <button class="block w-full px-4 py-2 text-left hover:bg-sunken" @click="toggleTheme">
-                {{ theme === 'light' ? 'Thème sombre' : 'Thème clair' }}
-              </button>
+            <div v-if="showMenu" class="absolute right-0 z-50 mt-1 w-60 rounded-md border border-line bg-surface py-1 text-[14px]" @click.stop>
+              <button class="block w-full px-4 py-2 text-left hover:bg-sunken" @click="refresh(); showMenu = false">Actualiser</button>
+              <button class="block w-full px-4 py-2 text-left hover:bg-sunken" @click="reflect(); showMenu = false">Et maintenant ? <span class="text-faint">/next</span></button>
+              <button class="block w-full px-4 py-2 text-left hover:bg-sunken" @click="toggleTheme">{{ theme === 'light' ? 'Thème sombre' : 'Thème clair' }}</button>
               <button class="block w-full px-4 py-2 text-left hover:bg-sunken disabled:opacity-50" :disabled="modeBusy" @click="toggleMode">
-                {{ isSandbox ? 'Quitter le mode test' : 'Mode test (démo)' }}
+                {{ isTest ? 'Quitter le mode test' : 'Mode test (copie de ma base)' }} <span class="text-faint">/test</span>
               </button>
-              <div v-if="llm?.available && llm?.installed?.length > 1" class="border-t border-line mt-1 pt-1">
-                <div class="px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-faint">Modèle IA</div>
-                <button
-                  v-for="m in llm.installed"
-                  :key="m"
-                  class="flex w-full items-center justify-between px-4 py-1.5 text-left text-[13px] hover:bg-sunken"
-                  :class="m === llm.model ? 'font-semibold text-accent' : 'text-ink'"
-                  @click="changeModel(m); showMenu = false"
-                >
-                  <span>{{ m }}</span>
-                  <span v-if="m === llm.model" class="text-[11px]">Actif</span>
-                </button>
-              </div>
             </div>
           </div>
         </nav>
       </div>
     </header>
 
-    <div v-if="isSandbox" class="shrink-0 border-b border-line bg-sunken">
+    <div v-if="isTest" class="shrink-0 border-b border-amber-500/40 bg-amber-500/10">
       <div class="flex flex-wrap items-center justify-between gap-2 px-5 py-2 text-sm">
-        <span><strong>Mode test</strong> · base de démonstration, tes vraies données ne sont pas touchées.</span>
+        <span>
+          <strong>MODE TEST</strong> · copie de ta base<template v-if="status?.testCopiedAt"> du {{ new Date(status.testCopiedAt).toLocaleString('fr-CA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }}</template>.
+          Ta vraie base n'est pas touchée.
+        </span>
         <span class="flex gap-4">
-          <button class="text-muted underline underline-offset-4 hover:text-ink disabled:opacity-50" :disabled="modeBusy" @click="resetDemo">Réinitialiser la démo</button>
+          <button class="text-muted underline underline-offset-4 hover:text-ink disabled:opacity-50" :disabled="modeBusy" @click="resetTest">Refaire la copie</button>
           <button class="text-muted underline underline-offset-4 hover:text-ink disabled:opacity-50" :disabled="modeBusy" @click="toggleMode">Quitter</button>
         </span>
       </div>
     </div>
 
-    <!-- Plan à gauche, agent à droite (empilés sur écran étroit) -->
+    <!-- Plan à gauche, dumps à droite (empilés sur écran étroit) -->
     <div class="flex min-h-0 flex-1 flex-col lg:flex-row">
       <main class="min-h-0 flex-1 overflow-y-auto">
         <div class="mx-auto max-w-2xl space-y-10 px-5 py-8">
-          <AdvisoryHero :next="dashboard.next" @complete="complete" @snooze="snooze" @open="openTopic" />
-          <ActionableList v-if="dashboard.next" :items="dashboard.queue" @complete="complete" @snooze="snooze" @open="openTopic" />
-          <AgendaList :entries="dashboard.agenda" @open="openTopic" />
-          <WaitingList :topics="dashboard.waiting" @reactivate="reactivate" @open="openTopic" />
+          <AdvisoryHero
+            :next="dashboard.next"
+            :insights="dashboard.insights"
+            :reflecting="!!status?.reflecting"
+            @complete="complete" @snooze="snooze" @open="openTask" @reflect="reflect"
+          />
+          <TaskList title="Quick wins" :tasks="dashboard.quickWins" @complete="complete" @snooze="snooze" @open="openTask" />
+          <TaskList title="Ensuite" :tasks="dashboard.todo" empty="Rien d'autre à faire pour l'instant." @complete="complete" @snooze="snooze" @open="openTask" />
+          <AgendaList :entries="dashboard.agenda" @open="openTask" />
+          <WaitingList :tasks="dashboard.waiting" @reactivate="reopen" @open="openTask" />
         </div>
       </main>
 
       <aside class="flex h-[60vh] min-h-0 flex-col border-t border-line bg-app lg:h-auto lg:w-[440px] lg:border-l lg:border-t-0 xl:w-[500px]">
-        <AssistantPanel
-          ref="assistantPanel"
-          :messages="messages"
-          :thinking="thinking"
-          :live="live"
-          :llm="llm"
-          @send="send"
-          @choose="choose"
-          @open="openTopic"
-          @change-model="changeModel"
-        />
+        <DumpPanel ref="dumpPanel" :dumps="dumps" @submit="submit" @retry="retry" />
       </aside>
     </div>
 
@@ -306,7 +316,7 @@ onUnmounted(() => {
       <div
         v-if="notification"
         role="status"
-        class="fixed bottom-6 left-1/2 z-50 flex max-w-md -translate-x-1/2 items-center gap-4 rounded-md px-4 py-3 text-[14px]"
+        class="fixed bottom-6 left-1/2 z-50 flex max-w-lg -translate-x-1/2 items-center gap-4 rounded-md px-4 py-3 text-[14px]"
         :class="notification.type === 'error' ? 'bg-danger text-app' : 'bg-ink text-app'"
       >
         <span>{{ notification.msg }}</span>
@@ -314,14 +324,15 @@ onUnmounted(() => {
       </div>
     </transition>
 
-    <ProjectDirectory :open="showDirectory" :topics="allTopics" @close="showDirectory = false" @select="openTopic" />
-    <ProjectDetailDrawer
-      :topic="selectedTopic"
-      @close="selectedTopicId = null"
+    <TaskDirectory :open="showDirectory" :tasks="allTasks" @close="showDirectory = false" @select="openTask" />
+    <TaskDrawer
+      :task="selectedTask"
+      @close="selectedTaskId = null"
       @complete="complete"
       @snooze="snooze"
-      @reactivate="reactivate"
+      @reopen="reopen"
       @delete="remove"
+      @update="update"
     />
   </div>
 </template>

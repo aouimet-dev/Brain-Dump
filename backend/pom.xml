@@ -11,11 +11,11 @@
         <relativePath/>
     </parent>
 
-    <groupId>com.agenda</groupId>
-    <artifactId>agenda-backend</artifactId>
+    <groupId>com.braindump</groupId>
+    <artifactId>braindump-backend</artifactId>
     <version>1.0.0</version>
-    <name>agenda-backend</name>
-    <description>Agent administratif local : comprend tes notes, gère tes projets, ton horaire et ta prochaine tâche</description>
+    <name>braindump-backend</name>
+    <description>Brain Dump : vide ta tête en langage naturel, l'IA trie et propose ta prochaine tâche</description>
 
     <properties>
         <java.version>25</java.version>
@@ -37,7 +37,7 @@
     <dependencies>
         <dependency>
             <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-ollama</artifactId>
+            <artifactId>spring-ai-starter-model-ollama</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -74,7 +74,7 @@
     </dependencies>
 
     <build>
-        <finalName>agenda-copilot</finalName>
+        <finalName>braindump</finalName>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

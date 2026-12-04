@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { dayLabel } from '../api.js'
 
-// Entrées { date, kind: DUE | WAKE_UP, topicId, title }
+// Entrées { date, kind: DUE | WAKE_UP, taskId, title }
 const props = defineProps({ entries: { type: Array, default: () => [] } })
 const emit = defineEmits(['open'])
 
@@ -26,7 +26,7 @@ const days = computed(() => {
       <div v-for="d in days" :key="d.key" class="flex gap-4 py-2.5">
         <dt class="w-28 shrink-0 text-sm" :class="d.key === 'late' ? 'font-semibold text-danger' : 'text-muted'">{{ d.label }}</dt>
         <dd class="min-w-0 flex-1 space-y-1">
-          <button v-for="e in d.items" :key="e.kind + e.topicId" class="block text-left text-[15px] text-ink hover:underline underline-offset-4" @click="emit('open', e.topicId)">
+          <button v-for="e in d.items" :key="e.kind + e.taskId" class="block text-left text-[15px] text-ink hover:underline underline-offset-4" @click="emit('open', e.taskId)">
             <span class="text-faint">{{ e.kind === 'DUE' ? 'Échéance' : 'Retour' }} · </span>{{ e.title }}
           </button>
         </dd>

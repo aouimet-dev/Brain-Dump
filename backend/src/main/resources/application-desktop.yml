@@ -1,7 +1,7 @@
 # Profil activé par le lanceur natif (jpackage) : ouvre la fenêtre et journalise dans un fichier.
-agenda:
+braindump:
   desktop: true
 
 logging:
   file:
-    name: ${user.home}/.agenda-copilot/app.log
+    name: ${braindump.home}/logs/app.log

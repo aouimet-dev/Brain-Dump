@@ -1,6 +1,6 @@
 ﻿# ==============================================================================
-# Agenda Copilot : application Windows autonome (jpackage, runtime Java embarqué).
-#   .\package.ps1            -> dist\Agenda Copilot\Agenda Copilot.exe (+ zip)
+# Brain Dump : application Windows autonome (jpackage, runtime Java embarqué).
+#   .\package.ps1            -> dist\Brain Dump\Brain Dump.exe (+ zip)
 #   .\package.ps1 -Installer -> + installateur .exe (nécessite WiX 3 ou WiX 4+ dans le PATH)
 # Prérequis : JDK 25 (JAVA_HOME), Node 18+.
 # ==============================================================================
@@ -8,7 +8,7 @@ param([switch]$Installer)
 # Pas de 'Stop' : PowerShell 5.1 traite le stderr des outils natifs (npm, mvn) comme une erreur.
 function Assert-Ok($Step) { if ($LASTEXITCODE -ne 0) { throw "$Step en échec" } }
 $Root = $PSScriptRoot
-$Name = 'Agenda Copilot'
+$Name = 'Brain Dump'
 $Version = '1.0.0'
 $Jpackage = Join-Path $env:JAVA_HOME 'bin\jpackage.exe'
 if (-not (Test-Path $Jpackage)) { throw "jpackage introuvable : JAVA_HOME doit pointer vers un JDK 25." }
@@ -29,11 +29,11 @@ $Dist = "$Root\dist"
 $InputDir = "$Root\backend\target\jpackage-input"
 Remove-Item -Recurse -Force $Dist, $InputDir -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $InputDir | Out-Null
-Copy-Item "$Root\backend\target\agenda-copilot.jar" $InputDir
+Copy-Item "$Root\backend\target\braindump.jar" $InputDir
 
 $Common = @(
-  '--name', $Name, '--app-version', $Version, '--vendor', 'Agenda Copilot',
-  '--input', $InputDir, '--main-jar', 'agenda-copilot.jar',
+  '--name', $Name, '--app-version', $Version, '--vendor', 'Brain Dump',
+  '--input', $InputDir, '--main-jar', 'braindump.jar',
   '--icon', "$Root\packaging\icons\agenda.ico",
   '--java-options', '-Dspring.profiles.active=desktop',
   '--java-options', '-Xmx512m',
@@ -41,7 +41,7 @@ $Common = @(
 )
 & $Jpackage --type app-image @Common
 Assert-Ok 'jpackage'
-Compress-Archive -Path "$Dist\$Name" -DestinationPath "$Dist\AgendaCopilot-$Version-windows.zip"
+Compress-Archive -Path "$Dist\$Name" -DestinationPath "$Dist\BrainDump-$Version-windows.zip"
 
 if ($Installer) {
   & $Jpackage --type exe --name $Name --app-version $Version --app-image "$Dist\$Name" --dest $Dist `

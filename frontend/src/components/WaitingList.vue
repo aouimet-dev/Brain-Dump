@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { ChevronRight } from 'lucide-vue-next'
 
 defineProps({
-  topics: {
+  tasks: {
     type: Array,
     default: () => []
   }
@@ -39,15 +39,15 @@ const detail = (item) => [
       >
         <ChevronRight class="h-4 w-4 transition-transform" :class="{ 'rotate-90': expanded }" />
         En attente
-        <span class="ml-1 font-normal normal-case tracking-normal">· {{ topics.length }}</span>
+        <span class="ml-1 font-normal normal-case tracking-normal">· {{ tasks.length }}</span>
       </button>
     </h3>
 
     <template v-if="expanded">
-      <p v-if="topics.length === 0" class="mt-3 text-muted">Rien en attente.</p>
+      <p v-if="tasks.length === 0" class="mt-3 text-muted">Rien en attente.</p>
 
       <ul v-else class="mt-2 divide-y divide-line border-y border-line">
-        <li v-for="item in topics" :key="item.id" class="group flex items-start gap-3 py-3.5">
+        <li v-for="item in tasks" :key="item.id" class="group flex items-start gap-3 py-3.5">
           <button class="min-w-0 flex-1 text-left" @click="emit('open', item.id)">
             <span class="block text-[16px] font-medium leading-snug text-ink break-words">{{ item.title }}</span>
             <span v-if="detail(item)" class="mt-0.5 block text-[14px] text-muted">{{ detail(item) }}</span>
@@ -55,7 +55,7 @@ const detail = (item) => [
           <button
             @click="emit('reactivate', item.id)"
             class="shrink-0 pt-0.5 text-sm text-muted underline underline-offset-4 opacity-0 transition hover:text-ink focus:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
-            title="Repasser dans « Ensuite »"
+            title="Remettre à faire"
           >
             Reprendre
           </button>

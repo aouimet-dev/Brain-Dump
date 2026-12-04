@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Agenda Copilot : application macOS (ou Linux) autonome (jpackage, runtime Java embarqué).
-#   ./package.sh        -> dist/Agenda Copilot.app (+ .dmg sur macOS)
+# Brain Dump : application macOS (ou Linux) autonome (jpackage, runtime Java embarqué).
+#   ./package.sh        -> dist/Brain Dump.app (+ .dmg sur macOS)
 # jpackage ne fait pas de compilation croisée : lancer ce script sur la plateforme cible.
 # Prérequis : JDK 25 (JAVA_HOME ou java_home), Node 18+.
 # ==============================================================================
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-NAME="Agenda Copilot"
+NAME="Brain Dump"
 VERSION="1.0.0"
 JAVA_REQUIRED=25
 
@@ -40,10 +40,10 @@ echo "[3/3] jpackage"
 DIST="$ROOT/dist"
 INPUT="$ROOT/backend/target/jpackage-input"
 rm -rf "$DIST" "$INPUT" && mkdir -p "$INPUT"
-cp "$ROOT/backend/target/agenda-copilot.jar" "$INPUT/"
+cp "$ROOT/backend/target/braindump.jar" "$INPUT/"
 
-COMMON=(--name "$NAME" --app-version "$VERSION" --vendor "Agenda Copilot"
-        --input "$INPUT" --main-jar agenda-copilot.jar
+COMMON=(--name "$NAME" --app-version "$VERSION" --vendor "Brain Dump"
+        --input "$INPUT" --main-jar braindump.jar
         --java-options -Dspring.profiles.active=desktop --java-options -Xmx512m
         --dest "$DIST")
 
@@ -51,7 +51,7 @@ if [[ "$(uname)" == "Darwin" ]]; then
   # --jlink-options remplace les défauts de jpackage (dont --strip-native-commands) : le runtime
   # garde bin/java, que le lanceur natif exécute.
   "$JPACKAGE" --type app-image "${COMMON[@]}" --icon "$ROOT/packaging/icons/agenda.icns" \
-      --mac-package-identifier com.agenda.copilot \
+      --mac-package-identifier com.braindump.app \
       --jlink-options "--strip-debug --no-man-pages --no-header-files"
 
   # Lanceur natif (Cocoa + WKWebView) : remplace l'exécutable principal généré par jpackage
@@ -65,7 +65,7 @@ if [[ "$(uname)" == "Darwin" ]]; then
   # Nom de l'exécutable déclaré dans Info.plist (CFBundleExecutable).
   EXEC_NAME="$(plutil -extract CFBundleExecutable raw -o - "$APP/Contents/Info.plist")"
   swiftc -O -framework Cocoa -framework WebKit \
-      "$ROOT/packaging/macos/AgendaLauncher.swift" -o "$APP/Contents/MacOS/$EXEC_NAME"
+      "$ROOT/packaging/macos/BrainDumpLauncher.swift" -o "$APP/Contents/MacOS/$EXEC_NAME"
   # Le remplacement invalide la signature de jpackage : re-signature ad hoc avant le .dmg.
   codesign --force --deep -s - "$APP"
   "$JPACKAGE" --type dmg --name "$NAME" --app-version "$VERSION" --app-image "$DIST/$NAME.app" --dest "$DIST"
