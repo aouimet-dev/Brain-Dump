@@ -1,0 +1,7 @@
+# Profil activé par le lanceur natif (jpackage) : ouvre la fenêtre et journalise dans un fichier.
+braindump:
+  desktop: true
+
+logging:
+  file:
+    name: ${braindump.home}/logs/app.log

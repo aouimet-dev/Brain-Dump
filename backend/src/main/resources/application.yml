@@ -1,0 +1,46 @@
+server:
+  port: ${BRAINDUMP_PORT:8080}
+
+spring:
+  application:
+    name: braindump
+  web:
+    error:
+      # Le message d'un 409 (« le pipeline travaille… ») est affiché tel quel dans l'interface.
+      include-message: always
+  jpa:
+    database-platform: org.hibernate.community.dialect.SQLiteDialect
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  ai:
+    ollama:
+      base-url: ${OLLAMA_HOST:http://localhost:11434}
+      init:
+        pull-model-strategy: never
+    # Aucune nouvelle tentative : une erreur fait passer le dump en attente (nouvel essai géré par DumpService).
+    retry:
+      max-attempts: 1
+  http:
+    clients:
+      connect-timeout: 3s
+      # Une réflexion avec thinking sur un gros modèle peut prendre plusieurs minutes.
+      read-timeout: 10m
+
+braindump:
+  # braindump.home : dossier de données standard de l'OS, posé par BraindumpApplication (voir AppPaths).
+  db: ${braindump.home}/braindump.db
+  test-db: ${braindump.home}/braindump-test.db
+  # Ancienne application (Agenda Copilot) : importée une fois au premier démarrage, jamais modifiée.
+  legacy-db: ${user.home}/.agenda-copilot/agenda.db
+  reflection-delay: 20s
+  retry-delay: 60s
+  num-ctx: 8192
+  # Premier modèle installé de chaque liste ; un choix fait dans l'interface est prioritaire (settings.properties).
+  models:
+    triage: qwen2.5:7b, qwen3:4b, llama3.2:3b, qwen2.5:3b
+    reflection: qwen3:14b, gpt-oss:20b, qwen3:8b
+
+logging:
+  level:
+    com.braindump: INFO
