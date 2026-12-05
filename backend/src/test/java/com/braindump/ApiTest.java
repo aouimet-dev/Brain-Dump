@@ -1,28 +1,5 @@
 package com.braindump;
 
-import com.braindump.config.DataSourceConfig.Mode;
-import com.braindump.dto.Reflection;
-import com.braindump.dto.Triage;
-import com.braindump.model.Task;
-import com.braindump.repository.DumpRepository;
-import com.braindump.repository.RecommendationRepository;
-import com.braindump.repository.TaskRepository;
-import com.braindump.service.DumpService;
-import com.braindump.service.LlmService;
-import com.braindump.service.SettingsService;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.MediaType;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.springframework.test.web.servlet.MockMvc;
-
-import java.time.LocalDateTime;
-import java.util.List;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -36,24 +13,62 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.braindump.config.DataSourceConfig.Mode;
+import com.braindump.dto.Reflection;
+import com.braindump.dto.Triage;
+import com.braindump.model.Task;
+import com.braindump.repository.DumpRepository;
+import com.braindump.repository.RecommendationRepository;
+import com.braindump.repository.TaskRepository;
+import com.braindump.service.DumpService;
+import com.braindump.service.LlmService;
+import com.braindump.service.SettingsService;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+
 /** Contrats HTTP : dumps, actions manuelles, tableau de bord, mode test par copie de la vraie base. */
 @SpringBootTest
 @AutoConfigureMockMvc
 class ApiTest {
 
-    @Autowired MockMvc mvc;
-    @Autowired TaskRepository tasks;
-    @Autowired DumpRepository dumpRepository;
-    @Autowired RecommendationRepository recommendations;
-    @Autowired DumpService dumps;
-    @Autowired SettingsService settings;
-    @MockitoSpyBean LlmService llm;
+    @Autowired
+    MockMvc mvc;
+
+    @Autowired
+    TaskRepository tasks;
+
+    @Autowired
+    DumpRepository dumpRepository;
+
+    @Autowired
+    RecommendationRepository recommendations;
+
+    @Autowired
+    DumpService dumps;
+
+    @Autowired
+    SettingsService settings;
+
+    @MockitoSpyBean
+    LlmService llm;
 
     @BeforeEach
     void clean() {
-        doReturn(new Triage(List.of())).when(llm).call(eq(LlmService.Role.TRIAGE), anyString(), anyString(), anyString(), any());
+        doReturn(new Triage(List.of()))
+                .when(llm)
+                .call(eq(LlmService.Role.TRIAGE), anyString(), anyString(), anyString(), any());
         doReturn(new Reflection("", List.of(), null, "", List.of()))
-                .when(llm).call(eq(LlmService.Role.REFLECTION), anyString(), anyString(), anyString(), any());
+                .when(llm)
+                .call(eq(LlmService.Role.REFLECTION), anyString(), anyString(), anyString(), any());
         Await.exclusive(dumps, () -> {
             settings.switchTo(Mode.REAL);
             recommendations.deleteAll();
@@ -69,11 +84,15 @@ class ApiTest {
 
     @Test
     void aDumpIsAcceptedImmediatelyAndAppearsInTheFeed() throws Exception {
-        mvc.perform(post("/api/dumps").contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"  appeler le garage  \"}"))
+        mvc.perform(post("/api/dumps")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"  appeler le garage  \"}"))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.content").value("appeler le garage"));
+
         mvc.perform(post("/api/dumps").contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"  \"}"))
                 .andExpect(status().isBadRequest());
+
         mvc.perform(get("/api/dumps")).andExpect(jsonPath("$[0].content").value("appeler le garage"));
     }
 
@@ -83,7 +102,9 @@ class ApiTest {
         var quick = new Task("Payer la facture", "Finances", now);
         quick.setQuick(true);
         tasks.save(quick);
+
         tasks.save(new Task("Écrire le rapport", "Travail", now));
+
         var waiting = new Task("Estimé", "Travail", now);
         waiting.waitFor("Paul", now.plusDays(2), now);
         tasks.save(waiting);
@@ -101,46 +122,69 @@ class ApiTest {
     @Test
     void manualActions() throws Exception {
         var task = tasks.save(new Task("Appeler le garage", null, LocalDateTime.now()));
-        mvc.perform(patch("/api/tasks/" + task.getId()).contentType(MediaType.APPLICATION_JSON)
+        var url = "/api/tasks/" + task.getId();
+
+        mvc.perform(patch(url)
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"category\":\"Auto\",\"quick\":true}"))
                 .andExpect(jsonPath("$.category").value("Auto"))
                 .andExpect(jsonPath("$.quick").value(true));
-        mvc.perform(patch("/api/tasks/" + task.getId() + "/snooze").contentType(MediaType.APPLICATION_JSON).content("{\"days\":2}"))
+
+        mvc.perform(patch(url + "/snooze")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"days\":2}"))
                 .andExpect(jsonPath("$.status").value("WAITING"));
-        mvc.perform(patch("/api/tasks/" + task.getId() + "/reopen")).andExpect(jsonPath("$.status").value("TODO"));
-        mvc.perform(patch("/api/tasks/" + task.getId() + "/done")).andExpect(jsonPath("$.status").value("DONE"));
-        mvc.perform(delete("/api/tasks/" + task.getId())).andExpect(status().isNoContent());
-        mvc.perform(patch("/api/tasks/" + task.getId() + "/done")).andExpect(status().isNotFound());
+
+        mvc.perform(patch(url + "/reopen")).andExpect(jsonPath("$.status").value("TODO"));
+
+        mvc.perform(patch(url + "/done")).andExpect(jsonPath("$.status").value("DONE"));
+
+        mvc.perform(delete(url)).andExpect(status().isNoContent());
+        mvc.perform(patch(url + "/done")).andExpect(status().isNotFound());
     }
 
     @Test
     void testModeWorksOnACopyAndNeverTouchesTheRealDatabase() throws Exception {
         tasks.save(new Task("Vraie tâche", "Travail", LocalDateTime.now()));
 
-        mvc.perform(put("/api/settings/mode").contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"TEST\"}"))
+        mvc.perform(put("/api/settings/mode")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"mode\":\"TEST\"}"))
                 .andExpect(jsonPath("$.mode").value("TEST"))
                 .andExpect(jsonPath("$.testCopiedAt").isNotEmpty());
         mvc.perform(get("/api/dashboard")).andExpect(jsonPath("$.todo[0].title").value("Vraie tâche"));
+
         tasks.save(new Task("Tâche de test", "Travail", LocalDateTime.now()));
         assertThat(tasks.count()).isEqualTo(2);
 
-        mvc.perform(post("/api/settings/test/reset")).andExpect(jsonPath("$.mode").value("TEST"));
+        mvc.perform(post("/api/settings/test/reset"))
+                .andExpect(jsonPath("$.mode").value("TEST"));
         assertThat(tasks.count()).as("la copie est refaite").isEqualTo(1);
+
         tasks.save(new Task("Encore un test", "Travail", LocalDateTime.now()));
 
-        mvc.perform(put("/api/settings/mode").contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"REAL\"}"))
+        mvc.perform(put("/api/settings/mode")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"mode\":\"REAL\"}"))
                 .andExpect(jsonPath("$.mode").value("REAL"))
                 .andExpect(jsonPath("$.testCopiedAt").isEmpty());
         assertThat(tasks.findAll()).extracting(Task::getTitle).containsExactly("Vraie tâche");
+
         mvc.perform(post("/api/settings/test/reset")).andExpect(status().isConflict());
     }
 
     @Test
     void modelsCanBeChosenPerRole() throws Exception {
-        mvc.perform(put("/api/settings/llm/reflection").contentType(MediaType.APPLICATION_JSON).content("{\"model\":\"qwen3:14b\"}"))
+        mvc.perform(put("/api/settings/llm/reflection")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"qwen3:14b\"}"))
                 .andExpect(jsonPath("$.reflection").value("qwen3:14b"));
-        mvc.perform(put("/api/settings/llm/reflection").contentType(MediaType.APPLICATION_JSON).content("{\"model\":\"\"}"))
+
+        mvc.perform(put("/api/settings/llm/reflection")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"model\":\"\"}"))
                 .andExpect(status().isOk());
+
         mvc.perform(get("/api/settings/llm")).andExpect(jsonPath("$.available").value(false));
     }
 }
