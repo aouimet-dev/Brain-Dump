@@ -1,11 +1,10 @@
 package com.braindump.config;
 
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-
 import java.time.Clock;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
 public class AppConfig {
@@ -18,6 +17,7 @@ public class AppConfig {
     /** Le worker unique : triage, réflexion et changement de mode s'y exécutent l'un après l'autre. */
     @Bean(destroyMethod = "shutdownNow")
     ScheduledExecutorService worker() {
-        return Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().name("braindump-worker").daemon().factory());
+        return Executors.newSingleThreadScheduledExecutor(
+                Thread.ofPlatform().name("braindump-worker").daemon().factory());
     }
 }

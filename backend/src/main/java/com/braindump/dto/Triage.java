@@ -4,22 +4,40 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * Sortie du triage. {@code null} = inchangé. {@code source} = numéro du dump (1, 2…) d'où vient le changement.
- * Le schéma est écrit à la main : les champs facultatifs acceptent {@code null} (sinon le modèle inventerait une valeur).
+ * Sortie du triage. {@code null} = inchangé. {@code source} = numéro du dump (1, 2…) d'où vient le changement. Le
+ * schéma est écrit à la main : les champs facultatifs acceptent {@code null} (sinon le modèle inventerait une valeur).
  */
 public record Triage(List<Change> changes) {
 
     public Triage {
-        changes = changes == null ? List.of() : changes.stream().filter(c -> c != null && c.action() != null).toList();
+        changes = changes == null
+                ? List.of()
+                : changes.stream().filter(c -> c != null && c.action() != null).toList();
     }
 
-    public enum Action { CREATE, UPDATE, COMPLETE }
-
-    public enum State { TODO, WAITING }
-
-    public record Change(Integer source, Action action, Long taskId, String title, String category, String note,
-                         State status, Boolean quick, LocalDate dueDate, String waitingOn, LocalDate wakeUpDate) {
+    public enum Action {
+        CREATE,
+        UPDATE,
+        COMPLETE
     }
+
+    public enum State {
+        TODO,
+        WAITING
+    }
+
+    public record Change(
+            Integer source,
+            Action action,
+            Long taskId,
+            String title,
+            String category,
+            String note,
+            State status,
+            Boolean quick,
+            LocalDate dueDate,
+            String waitingOn,
+            LocalDate wakeUpDate) {}
 
     public static final String SCHEMA = """
             {

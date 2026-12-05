@@ -1,21 +1,21 @@
 package com.braindump;
 
 import com.braindump.service.DumpService;
-import org.springframework.web.server.ResponseStatusException;
-
 import java.time.Duration;
 import java.util.function.BooleanSupplier;
+import org.springframework.web.server.ResponseStatusException;
 
 /** Attend qu'une condition devienne vraie (le pipeline travaille sur son propre thread). */
 public final class Await {
 
-    private Await() {
-    }
+    private Await() {}
 
     public static void until(BooleanSupplier condition) {
         var deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
         while (!condition.getAsBoolean()) {
-            if (System.nanoTime() > deadline) throw new AssertionError("Condition jamais atteinte");
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("Condition jamais atteinte");
+            }
             try {
                 Thread.sleep(20);
             } catch (InterruptedException e) {
@@ -33,7 +33,9 @@ public final class Await {
                 dumps.exclusive(action);
                 return;
             } catch (ResponseStatusException busy) {
-                if (System.nanoTime() > deadline) throw busy;
+                if (System.nanoTime() > deadline) {
+                    throw busy;
+                }
                 until(() -> !dumps.reflecting() && dumps.processing() == 0);
             }
         }

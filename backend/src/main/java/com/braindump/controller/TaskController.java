@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 class TaskController {
 
-    record SnoozeRequest(Integer days) { }
+    record SnoozeRequest(Integer days) {}
 
     private final TaskService tasks;
 
@@ -37,7 +37,8 @@ class TaskController {
 
     @PatchMapping("/tasks/{id}/snooze")
     Task snooze(@PathVariable long id, @RequestBody(required = false) SnoozeRequest request) {
-        return tasks.snooze(id, request == null || request.days() == null ? 1 : request.days());
+        var days = request == null || request.days() == null ? 1 : request.days();
+        return tasks.snooze(id, days);
     }
 
     @PatchMapping("/tasks/{id}/reopen")
